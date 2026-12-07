@@ -179,6 +179,9 @@ export async function getSettings() {
     kioskMode: !!base.kioskMode,
     lang: base.lang === 'ur' ? 'ur' : 'en',
     lastBackupAt: typeof base.lastBackupAt === 'string' ? base.lastBackupAt : null,
+    gdriveClientId: typeof base.gdriveClientId === 'string' ? base.gdriveClientId : '',
+    cloudAutoBackup: base.cloudAutoBackup !== false,
+    lastCloudBackupAt: typeof base.lastCloudBackupAt === 'string' ? base.lastCloudBackupAt : null,
     schemaVersion: SCHEMA_VERSION,
     backupScheduleDays: Number.isInteger(base.backupScheduleDays) ? base.backupScheduleDays : 7,
   };
@@ -346,7 +349,6 @@ export function validateBackup(obj) {
     if (!d || typeof d !== 'object') return { ok: false, error: 'invalid donation record' };
     if (typeof d.id !== 'string' || !d.id) return { ok: false, error: 'donation missing id' };
     if (!Number.isInteger(d.amount)) return { ok: false, error: 'amount must be integer paise' };
-    if (d.amount < 0) return { ok: false, error: 'negative amount' };
     if (typeof d.createdAt !== 'string') return { ok: false, error: 'missing createdAt' };
     if (typeof d.purpose !== 'string') return { ok: false, error: 'missing purpose' };
     if (typeof d.mode !== 'string') return { ok: false, error: 'missing mode' };

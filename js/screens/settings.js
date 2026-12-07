@@ -1,6 +1,7 @@
 import { getDonations, getSettings, exportBackup, validateBackup, applyBackup, clearAll, updateSettings, encryptBackup, decryptBackup, loadSampleData, getCampaigns, saveCampaign, deleteCampaign, getPledges, savePledge, deletePledge, collectPledge, getRoles, saveRole, deleteRole, verifyAudit, verifyDonations, importDonationsFromRows, parseCSV, reconcileSettlements, getShifts, startShift, endShift, getExpenses, saveExpense, deleteExpense, getInventory, adjustInventory, getBranches, saveBranches } from '../data.js';
 import { formatMoney } from '../format.js';
 import { isBackupStale } from '../data.js';
+import * as cloudBackup from '../cloudBackup.js';
 
 export const title = 'Settings';
 
@@ -195,11 +196,34 @@ export async function render(container) {
         </div>
       </div>
 
-      <!-- Cloud backup (experimental) -->
+      <!-- Cloud backup (Google Drive) -->
       <div class="card mb-3">
         <div class="card-body">
-          <h2 class="h6 mb-2">Cloud backup <span class="badge bg-warning text-dark">Experimental</span></h2>
-          <p class="small text-muted">Automated upload requires a connected storage provider. Use Export backup for now; connect an integration to enable cloud sync.</p>
+          <h2 class="h6 mb-2">Cloud backup (Google Drive)</h2>
+          <div class="small mb-2" id="cloud-status">Not connected.</div>
+          <div class="mb-2">
+            <label class="form-label small" for="gdrive-client-id">Google OAuth client ID</label>
+            <input type="text" class="form-control form-control-sm" id="gdrive-client-id" value="${escapeAttr(settings.gdriveClientId || '')}" placeholder="xxxx.apps.googleusercontent.com">
+          </div>
+          <div class="d-flex gap-2 mb-2">
+            <button class="btn btn-outline-primary btn-sm" id="gdrive-save-client" type="button">Save client ID</button>
+            <button class="btn btn-outline-success btn-sm" id="gdrive-connect" type="button">Connect</button>
+            <button class="btn btn-outline-danger btn-sm" id="gdrive-disconnect" type="button">Disconnect</button>
+          </div>
+          <div class="form-check form-switch mb-2">
+            <input class="form-check-input" type="checkbox" id="cloud-auto" ${settings.cloudAutoBackup ? 'checked' : ''}>
+            <label class="form-check-label small" for="cloud-auto">Automatic cloud backup on schedule</label>
+          </div>
+          <div class="small mb-2">Last cloud backup: ${escapeHtml(settings.lastCloudBackupAt ? new Date(settings.lastCloudBackupAt).toLocaleString() : 'Never')}</div>
+          <div class="d-grid gap-2">
+            <button class="btn btn-outline-primary btn-sm" id="cloud-backup-now" type="button">Back up to cloud now</button>
+            <div class="input-group input-group-sm">
+              <select class="form-select" id="cloud-backup-list"><option value="">Select a cloud backup…</option></select>
+              <button class="btn btn-outline-secondary" id="cloud-refresh-list" type="button">Refresh</button>
+            </div>
+            <button class="btn btn-outline-secondary btn-sm" id="cloud-restore" type="button">Restore selected backup</button>
+          </div>
+          <div class="small mt-2" id="cloud-op-status"></div>
         </div>
       </div>
 
@@ -701,6 +725,73 @@ export async function render(container) {
     a.href = url; a.download = 'donation-pos-autobackup.json';
     document.body.appendChild(a); a.click(); a.remove();
     URL.revokeObjectURL(url);
+  });
+
+  // Cloud backup (Google Drive)
+  const cloudStatus = container.querySelector('#cloud-status');
+  const updateCloudStatus = () => {
+    if (cloudStatus) cloudStatus.textContent = cloudBackup.isConnected() ? 'Connected to Google Drive.' : 'Not connected.';
+  };
+  updateCloudStatus();
+  const gsc = container.querySelector('#gdrive-save-client');
+  if (gsc) gsc.addEventListener('click', async () => {
+    await updateSettings({ gdriveClientId: container.querySelector('#gdrive-client-id').value.trim() });
+    alert('Saved.');
+  });
+  const gconn = container.querySelector('#gdrive-connect');
+  if (gconn) gconn.addEventListener('click', async () => {
+    try {
+      await cloudBackup.connect();
+      updateCloudStatus();
+      alert('Connected.');
+    } catch (e) { alert('Connect failed: ' + (e && e.message ? e.message : e)); }
+  });
+  const gdis = container.querySelector('#gdrive-disconnect');
+  if (gdis) gdis.addEventListener('click', () => { cloudBackup.disconnect(); updateCloudStatus(); });
+  const cloudAuto = container.querySelector('#cloud-auto');
+  if (cloudAuto) cloudAuto.addEventListener('change', async () => { await updateSettings({ cloudAutoBackup: cloudAuto.checked }); });
+  const cloudBackupNow = container.querySelector('#cloud-backup-now');
+  if (cloudBackupNow) cloudBackupNow.addEventListener('click', async () => {
+    const st = container.querySelector('#cloud-op-status');
+    try {
+      if (st) st.textContent = 'Backing up…';
+      const data = await exportBackup();
+      const pass = container.querySelector('#backup-pass').value.trim();
+      await cloudBackup.uploadBackup(data, pass || undefined);
+      if (st) st.textContent = 'Backup uploaded.';
+      await render(container);
+    } catch (e) { if (st) st.textContent = 'Failed: ' + (e && e.message ? e.message : e); }
+  });
+  async function refreshCloudList() {
+    const sel = container.querySelector('#cloud-backup-list');
+    if (!sel) return;
+    try {
+      const files = await cloudBackup.listBackups();
+      sel.innerHTML = '<option value="">Select a cloud backup…</option>' + files.map((f) => `<option value="${escapeAttr(f.id)}">${escapeHtml(f.name)} — ${escapeHtml(f.modifiedTime || '')}</option>`).join('');
+    } catch (e) {
+      sel.innerHTML = '<option value="">Not connected / failed</option>';
+    }
+  }
+  const refreshBtn = container.querySelector('#cloud-refresh-list');
+  if (refreshBtn) refreshBtn.addEventListener('click', refreshCloudList);
+  const restoreBtn = container.querySelector('#cloud-restore');
+  if (restoreBtn) restoreBtn.addEventListener('click', async () => {
+    const sel = container.querySelector('#cloud-backup-list');
+    const id = sel ? sel.value : '';
+    if (!id) { alert('Select a backup.'); return; }
+    const ok = await confirmModal('Restore this cloud backup? Replaces current data.');
+    if (!ok) return;
+    const st = container.querySelector('#cloud-op-status');
+    try {
+      if (st) st.textContent = 'Restoring…';
+      const pass = container.querySelector('#backup-pass').value.trim();
+      const obj = await cloudBackup.downloadBackup(id, pass || undefined);
+      const v = validateBackup(obj);
+      if (!v.ok) { alert('Invalid backup: ' + v.error); if (st) st.textContent = ''; return; }
+      await applyBackup(obj, 'replace');
+      if (st) st.textContent = 'Restored.';
+      await render(container);
+    } catch (e) { if (st) st.textContent = 'Failed: ' + (e && e.message ? e.message : e); }
   });
 
   // Install guidance

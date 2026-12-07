@@ -2,7 +2,7 @@ import { onDataChange } from './data.js';
 import { getSettings, updateSettings, hashPin } from './data.js';
 import * as format from './format.js';
 
-export const VERSION = '1.0.27';
+export const VERSION = '1.0.28';
 
 const routes = new Map();
 let currentCleanup = null;
@@ -261,6 +261,11 @@ window.addEventListener('DOMContentLoaded', async () => {
   registerRoute('#/verify', verify);
   if (!location.hash) location.hash = '#/';
   await renderCurrent();
+  // scheduled cloud auto-backup (best-effort)
+  import('./cloudBackup.js').then((m) => {
+    try { m.autoBackupIfNeeded(); } catch (e) {}
+    setInterval(() => { try { m.autoBackupIfNeeded(); } catch (e) {} }, 60 * 60 * 1000);
+  }).catch(() => {});
 });
 
 export { renderCurrent as _renderCurrent };
