@@ -350,17 +350,17 @@ export async function render(container) {
 
   container.querySelector('#verify-donations').addEventListener('click', async () => {
     const r = await verifyDonations();
-    container.querySelector('#integrity-status').textContent = r.ok ? ('OK: ' + r.count + ' donations verified') : ('FAILED: ' + r.reason);
+    container.querySelector('#integrity-status').textContent = r.ok ? (i18n.tr('OK:') + ' ' + r.count + ' ' + i18n.tr('donations verified')) : (i18n.tr('FAILED:') + ' ' + r.reason);
   });
   container.querySelector('#verify-audit2').addEventListener('click', async () => {
     const r = await verifyAudit();
-    container.querySelector('#integrity-status').textContent = r.ok ? ('Audit OK: ' + r.count) : ('Audit FAILED: ' + r.reason);
+    container.querySelector('#integrity-status').textContent = r.ok ? (i18n.tr('Audit OK:') + ' ' + r.count) : (i18n.tr('Audit FAILED:') + ' ' + r.reason);
   });
 
   // reconciliation
   container.querySelector('#recon-run').addEventListener('click', async () => {
     const f = container.querySelector('#recon-file').files[0];
-    if (!f) { alert('Select a CSV file'); return; }
+    if (!f) { alert(i18n.tr('Select a CSV file')); return; }
     const text = await f.text();
     const rows = parseCSV(text);
     const donations = await getDonations();
@@ -384,7 +384,7 @@ export async function render(container) {
   container.querySelector('#shift-end').addEventListener('click', async () => {
     const shifts = await getShifts();
     const open = shifts.slice().reverse().find((s) => !s.endedAt);
-    if (!open) { alert('No open shift'); return; }
+    if (!open) { alert(i18n.tr('No open shift')); return; }
     const counted = Math.round(parseFloat(container.querySelector('#shift-counted').value || '0') * 100);
     await endShift(open.id, counted);
     await renderShifts();
@@ -405,7 +405,7 @@ export async function render(container) {
       const pass = container.querySelector('#backup-pass').value.trim();
       const enc = container.querySelector('#encrypt-backup').checked;
       if (enc) {
-        if (!pass) { alert('Enter a passphrase to encrypt.'); return; }
+        if (!pass) { alert(i18n.tr('Enter a passphrase to encrypt.')); return; }
         data = await encryptBackup(data, pass);
       }
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -418,7 +418,7 @@ export async function render(container) {
       a.remove();
       URL.revokeObjectURL(url);
     } catch (e) {
-      alert('Export failed: ' + (e && e.message ? e.message : e));
+      alert(i18n.tr('Export failed:') + ' ' + (e && e.message ? e.message : e));
     }
   });
 
@@ -457,13 +457,13 @@ export async function render(container) {
           obj = await decryptBackup(obj, pass);
         }
         const v = validateBackup(obj);
-        if (!v.ok) { alert('Invalid backup: ' + v.error); return; }
+        if (!v.ok) { alert(i18n.tr('Invalid backup:') + ' ' + v.error); return; }
         const ok = await confirmModal(mode === 'merge' ? 'Merge backup into current data?' : 'Restore backup? This replaces all current data.');
         if (!ok) return;
         await applyBackup(obj, mode);
         alert(i18n.tr('Done.'));
       } catch (err) {
-        alert('Failed: ' + (err && err.message ? err.message : err));
+        alert(i18n.tr('Failed:') + ' ' + (err && err.message ? err.message : err));
       } finally {
         fileInput.value = '';
         fileInput.onchange = null;
@@ -476,8 +476,8 @@ export async function render(container) {
   // PIN
   container.querySelector('#save-pin').addEventListener('click', async () => {
     const val = container.querySelector('#pin-input').value.trim();
-    if (val === '') { alert('Enter a PIN.'); return; }
-    if (!/^\d{4,8}$/.test(val)) { alert('PIN must be 4-8 digits.'); return; }
+    if (val === '') { alert(i18n.tr('Enter a PIN.')); return; }
+    if (!/^\d{4,8}$/.test(val)) { alert(i18n.tr('PIN must be 4-8 digits.')); return; }
     await updateSettings({ pin: val });
     sessionStorage.setItem('dp_unlocked', '1');
     alert(i18n.tr('PIN saved.'));
@@ -495,15 +495,15 @@ export async function render(container) {
   // sample data
   container.querySelector('#sample-btn').addEventListener('click', async () => {
     const n = await loadSampleData();
-    alert(n ? `Added ${n} sample donations.` : 'Sample data already loaded.');
+    alert(n ? i18n.tr('Added') + ' ' + n + ' ' + i18n.tr('sample donations.') : i18n.tr('Sample data already loaded.'));
   });
 
   // clear data
   container.querySelector('#clear-btn').addEventListener('click', async () => {
-    const typed = prompt('Type CLEAR to confirm deleting all data.');
+    const typed = prompt(i18n.tr('Type CLEAR to confirm deleting all data.'));
     if (typed !== 'CLEAR') return;
     await clearAll();
-    alert('All data cleared.');
+    alert(i18n.tr('All data cleared.'));
   });
 
   // Campaigns list + add
@@ -537,7 +537,7 @@ export async function render(container) {
   container.querySelector('#exp-add').addEventListener('click', async () => {
     const cat = container.querySelector('#exp-cat').value.trim() || 'Expense';
     const amt = Math.round((parseFloat(container.querySelector('#exp-amount').value) || 0) * 100);
-    if (amt <= 0) { alert('Amount required.'); return; }
+    if (amt <= 0) { alert(i18n.tr('Amount required.')); return; }
     await saveExpense({ id: 'exp-' + Date.now(), category: cat, amount: amt, note: container.querySelector('#exp-note').value.trim(), createdAt: new Date().toISOString() });
     container.querySelector('#exp-cat').value = '';
     container.querySelector('#exp-amount').value = '';
@@ -556,7 +556,7 @@ export async function render(container) {
   container.querySelector('#inv-add').addEventListener('click', async () => {
     const item = container.querySelector('#inv-item').value.trim();
     const qty = parseInt(container.querySelector('#inv-qty').value, 10);
-    if (!item || isNaN(qty)) { alert('Item and quantity required.'); return; }
+    if (!item || isNaN(qty)) { alert(i18n.tr('Item and quantity required.')); return; }
     await adjustInventory(item, qty);
     container.querySelector('#inv-item').value = '';
     container.querySelector('#inv-qty').value = '';
@@ -599,22 +599,22 @@ export async function render(container) {
   // Notifications
   const ne = container.querySelector('#notif-enable');
   if (ne) ne.addEventListener('click', async () => {
-    if (!('Notification' in window)) { alert('Not supported.'); return; }
+    if (!('Notification' in window)) { alert(i18n.tr('Not supported.')); return; }
     const p = await Notification.requestPermission();
-    alert('Permission: ' + p);
+    alert(i18n.tr('Permission:') + ' ' + p);
   });
   const nt = container.querySelector('#notif-test');
   if (nt) nt.addEventListener('click', () => {
     if (Notification && Notification.permission === 'granted') {
       new Notification('Donation POS', { body: 'Test notification' });
-    } else { alert('Enable notifications first.'); }
+    } else { alert(i18n.tr('Enable notifications first.')); }
   });
 
   // Biometric
   const bs = container.querySelector('#bio-status');
   const reg = container.querySelector('#bio-register');
   if (reg) reg.addEventListener('click', async () => {
-    if (!window.PublicKeyCredential) { if (bs) bs.textContent = 'WebAuthn not supported.'; return; }
+    if (!window.PublicKeyCredential) { if (bs) bs.textContent = i18n.tr('WebAuthn not supported.'); return; }
     try {
       const cred = await navigator.credentials.create({ publicKey: {
         challenge: new Uint8Array(32),
@@ -624,16 +624,16 @@ export async function render(container) {
         timeout: 60000,
       } });
       localStorage.setItem('dp_bio_cred', JSON.stringify(cred.id));
-      if (bs) bs.textContent = 'Registered.';
-    } catch (e) { if (bs) bs.textContent = 'Failed: ' + (e && e.message ? e.message : e); }
+      if (bs) bs.textContent = i18n.tr('Registered.');
+    } catch (e) { if (bs) bs.textContent = i18n.tr('Failed:') + ' ' + (e && e.message ? e.message : e); }
   });
   const auth = container.querySelector('#bio-auth');
   if (auth) auth.addEventListener('click', async () => {
-    if (!window.PublicKeyCredential) { if (bs) bs.textContent = 'WebAuthn not supported.'; return; }
+    if (!window.PublicKeyCredential) { if (bs) bs.textContent = i18n.tr('WebAuthn not supported.'); return; }
     try {
       await navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32), timeout: 60000 } });
-      if (bs) bs.textContent = 'Authenticated.';
-    } catch (e) { if (bs) bs.textContent = 'Failed: ' + (e && e.message ? e.message : e); }
+      if (bs) bs.textContent = i18n.tr('Authenticated.');
+    } catch (e) { if (bs) bs.textContent = i18n.tr('Failed:') + ' ' + (e && e.message ? e.message : e); }
   });
 
   // Pledges list + add
@@ -646,13 +646,13 @@ export async function render(container) {
     el.querySelectorAll('.collect-pl').forEach((b) => b.addEventListener('click', async () => {
       const pledge = (await getPledges()).find((x) => x.id === b.dataset.id);
       if (!pledge) return;
-      const amtStr = prompt('Amount to collect (Rs):', (pledge.amount / 100).toFixed(2));
+      const amtStr = prompt(i18n.tr('Amount to collect (Rs):'), (pledge.amount / 100).toFixed(2));
       if (amtStr === null) return;
       const amt = Math.round((parseFloat(amtStr) || 0) * 100);
-      if (amt <= 0) { alert('Invalid amount.'); return; }
-      const mode = prompt('Payment mode (cash/easypaisa/cheque):', 'cash') || 'cash';
+      if (amt <= 0) { alert(i18n.tr('Invalid amount.')); return; }
+      const mode = prompt(i18n.tr('Payment mode (cash/easypaisa/cheque):'), 'cash') || 'cash';
       await collectPledge(pledge, amt, mode.trim().toLowerCase());
-      alert('Pledge collected. Next due advanced.');
+      alert(i18n.tr('Pledge collected. Next due advanced.'));
       await renderPledges();
     }));
   };
@@ -680,7 +680,7 @@ export async function render(container) {
     const name = container.querySelector('#role-name').value.trim();
     const role = container.querySelector('#role-role').value.trim() || 'cashier';
     const pin = container.querySelector('#role-pin').value.trim();
-    if (!name || !/^\d{4,8}$/.test(pin)) { alert('Name and 4-8 digit PIN required.'); return; }
+    if (!name || !/^\d{4,8}$/.test(pin)) { alert(i18n.tr('Name and 4-8 digit PIN required.')); return; }
     await saveRole({ name, role, pin });
     container.querySelector('#role-name').value = '';
     container.querySelector('#role-role').value = '';
@@ -697,7 +697,7 @@ export async function render(container) {
   if (av) av.addEventListener('click', async () => {
     const r = await verifyAudit();
     const st = container.querySelector('#audit-status');
-    if (st) st.textContent = r.ok ? `OK — ${r.count} entries, chain intact.` : `FAILED: ${r.reason}`;
+    if (st) st.textContent = r.ok ? (i18n.tr('OK —') + ' ' + r.count + ' ' + i18n.tr('entries, chain intact.')) : (i18n.tr('FAILED:') + ' ' + r.reason);
   });
 
   // CSV import
@@ -708,7 +708,7 @@ export async function render(container) {
     const text = await file.text();
     const rows = parseCSV(text);
     const res = await importDonationsFromRows(rows);
-    alert(`Imported: ${res.added} added, ${res.updated} updated.`);
+    alert(i18n.tr('Imported:') + ' ' + res.added + ' ' + i18n.tr('added,') + ' ' + res.updated + ' ' + i18n.tr('updated.'));
   });
 
   const sbd = container.querySelector('#save-backup-days');
@@ -731,7 +731,7 @@ export async function render(container) {
   // Cloud backup (Google Drive)
   const cloudStatus = container.querySelector('#cloud-status');
   const updateCloudStatus = () => {
-    if (cloudStatus) cloudStatus.textContent = cloudBackup.isConnected() ? 'Connected to Google Drive.' : 'Not connected.';
+    if (cloudStatus) cloudStatus.textContent = cloudBackup.isConnected() ? i18n.tr('Connected to Google Drive.') : i18n.tr('Not connected.');
   };
   updateCloudStatus();
   const gsc = container.querySelector('#gdrive-save-client');
@@ -744,8 +744,8 @@ export async function render(container) {
     try {
       await cloudBackup.connect();
       updateCloudStatus();
-      alert('Connected.');
-    } catch (e) { alert('Connect failed: ' + (e && e.message ? e.message : e)); }
+      alert(i18n.tr('Connected.'));
+    } catch (e) { alert(i18n.tr('Connect failed:') + ' ' + (e && e.message ? e.message : e)); }
   });
   const gdis = container.querySelector('#gdrive-disconnect');
   if (gdis) gdis.addEventListener('click', () => { cloudBackup.disconnect(); updateCloudStatus(); });
@@ -779,7 +779,7 @@ export async function render(container) {
   if (restoreBtn) restoreBtn.addEventListener('click', async () => {
     const sel = container.querySelector('#cloud-backup-list');
     const id = sel ? sel.value : '';
-    if (!id) { alert('Select a backup.'); return; }
+    if (!id) { alert(i18n.tr('Select a backup.')); return; }
     const ok = await confirmModal('Restore this cloud backup? Replaces current data.');
     if (!ok) return;
     const st = container.querySelector('#cloud-op-status');
@@ -788,7 +788,7 @@ export async function render(container) {
       const pass = container.querySelector('#backup-pass').value.trim();
       const obj = await cloudBackup.downloadBackup(id, pass || undefined);
       const v = validateBackup(obj);
-      if (!v.ok) { alert('Invalid backup: ' + v.error); if (st) st.textContent = ''; return; }
+      if (!v.ok) { alert(i18n.tr('Invalid backup:') + ' ' + v.error); if (st) st.textContent = ''; return; }
       await applyBackup(obj, 'replace');
       if (st) st.textContent = i18n.tr('Restored.');
       await render(container);
@@ -805,7 +805,7 @@ function setupInstall(container) {
   const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
   const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
   if (isStandalone) {
-    status.textContent = 'App is installed.';
+    status.textContent = i18n.tr('App is installed.');
     return;
   }
   if (isIOS) {
@@ -813,10 +813,10 @@ function setupInstall(container) {
     return;
   }
   if (window.App && window.App.deferredInstall) {
-    status.textContent = 'Install available.';
+    status.textContent = i18n.tr('Install available.');
     btn.style.display = '';
   } else {
-    status.textContent = 'Install not available yet (browse a bit, then reopen settings).';
+    status.textContent = i18n.tr('Install not available yet (browse a bit, then reopen settings).');
   }
   btn.addEventListener('click', async () => {
     const dp = window.App && window.App.deferredInstall;
@@ -825,12 +825,12 @@ function setupInstall(container) {
     const choice = await dp.userChoice;
     if (choice.outcome === 'accepted') {
       window.App.deferredInstall = null;
-      status.textContent = 'Installed.';
+      status.textContent = i18n.tr('Installed.');
       btn.style.display = 'none';
     }
   });
   document.addEventListener('installavailable', () => {
-    status.textContent = 'Install available.';
+    status.textContent = i18n.tr('Install available.');
     btn.style.display = '';
   }, { once: true });
 }

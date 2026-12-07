@@ -185,7 +185,7 @@ export async function render(container) {
       const fileInput = container.querySelector('#photo');
       if (!fileInput || !fileInput.files || !fileInput.files[0]) { alert(i18n.tr('Select a photo first.')); return; }
       ocrBtn.disabled = true;
-      ocrBtn.textContent = 'OCR...';
+      ocrBtn.textContent = i18n.tr('OCR...');
       try {
         if (!window.Tesseract) {
           await new Promise((res, rej) => {
@@ -200,7 +200,7 @@ export async function render(container) {
         if (m) { buffer = m[0]; amountInput.value = buffer; }
         else alert(i18n.tr('No number found.'));
       } catch (e) { alert(i18n.tr('OCR failed') + ': ' + (e && e.message ? e.message : e)); }
-      finally { ocrBtn.disabled = false; ocrBtn.textContent = 'OCR amount from photo'; }
+      finally { ocrBtn.disabled = false; ocrBtn.textContent = i18n.tr('OCR amount from photo'); }
     });
   }
   container.querySelectorAll('.quick').forEach((btn) => {
@@ -262,7 +262,7 @@ export async function render(container) {
     if (dup && !confirm(i18n.tr('A similar donation was recorded recently. Save anyway?'))) return;
     if (splitCb2 && splitCb2.checked) {
       const allocSum = allocations.reduce((s, a) => s + (a.amount || 0), 0);
-      if (allocSum !== paise && !confirm('Allocated total does not match donation amount. Save anyway?')) return;
+      if (allocSum !== paise && !confirm(i18n.tr('Allocated total does not match donation amount. Save anyway?'))) return;
     }
     const donation = {
       id: newId(),
@@ -282,7 +282,7 @@ export async function render(container) {
     };
     const recentAll = await getDonations();
     const flags = detectAnomalies(donation, recentAll);
-    if (flags.length && !confirm('Anomaly detected: ' + flags.join('; ') + '. Save anyway?')) return;
+    if (flags.length && !confirm(i18n.tr('Anomaly detected:') + ' ' + flags.join('; ') + ' ' + i18n.tr('Save anyway?'))) return;
     await saveDonation(donation);
     if (donationType === 'inkind' && item) {
       try { await adjustInventory(item, quantity || 1); } catch (e) { console.error(e); }

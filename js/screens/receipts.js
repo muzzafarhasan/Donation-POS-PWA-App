@@ -1,5 +1,6 @@
 import { getDonations, deleteDonation, getSettings, saveDonation, refundDonation } from '../data.js';
 import { formatMoney } from '../format.js';
+import * as i18n from '../i18n.js';
 
 export const title = 'Receipts';
 
@@ -115,7 +116,7 @@ async function viewReceipt(d) {
     if (th) th.addEventListener('click', () => thermalPrint(d, settings));
     const rf = document.getElementById('refund-receipt');
     if (rf) rf.addEventListener('click', async () => {
-      const reason = prompt('Reason for refund (optional):') || '';
+      const reason = prompt(i18n.tr('Reason for refund (optional):')) || '';
       await refundDonation(d.id, reason);
       const modalEl = document.getElementById('receiptModal');
       const m = bootstrap.Modal.getInstance(modalEl);
@@ -127,7 +128,7 @@ async function viewReceipt(d) {
     const cb = document.getElementById('copy-code');
     if (cb) cb.addEventListener('click', () => {
       navigator.clipboard && navigator.clipboard.writeText(code);
-      cb.textContent = 'Copied';
+      cb.textContent = i18n.tr('Copied');
     });
     // QR code for verification link
     (async () => {
@@ -219,7 +220,7 @@ async function printReceipt(d, settings) {
 function confirmDelete(id, container, all) {
   const d = (all || []).find((x) => x.id === id);
   if (!d) return;
-  if (!confirm('Delete this donation?')) return;
+  if (!confirm(i18n.tr('Delete this donation?'))) return;
   deleteDonation(id).then(() => {
     showUndoToast(d, container);
   });
@@ -302,7 +303,7 @@ async function thermalPrint(d, settings) {
       await writer.write(out);
       writer.releaseLock();
       await port.close();
-      alert('Sent to printer.');
+      alert(i18n.tr('Sent to printer.'));
       return;
     } catch (e) { /* fall through */ }
   }

@@ -92,9 +92,9 @@ export async function render(container) {
       const roles = await getRoles();
       const approvers = roles.filter((r) => r.role === 'admin' || r.role === 'manager');
       if (approvers.length === 0) { alert(i18n.tr('No approver roles configured. Set up roles in Settings first.')); return; }
-      const name = prompt('Approver name:');
+      const name = prompt(i18n.tr('Approver name:'));
       if (!name) return;
-      const pin = prompt('Approver PIN:');
+      const pin = prompt(i18n.tr('Approver PIN:'));
       if (!pin) return;
       const ok = await verifyRolePin(name, pin);
       if (!ok) { alert(i18n.tr('Invalid approver PIN.')); return; }
