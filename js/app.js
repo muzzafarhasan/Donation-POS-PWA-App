@@ -3,7 +3,7 @@ import * as i18n from './i18n.js';
 import { getSettings, updateSettings, hashPin } from './data.js';
 import * as format from './format.js';
 
-export const VERSION = '1.1.6';
+export const VERSION = '1.1.7';
 
 const routes = new Map();
 let currentCleanup = null;
@@ -150,42 +150,53 @@ async function biometricUnlock() {
 
 function showPinLock(pin) {
   return new Promise((resolve) => {
+    const hasPin = !!pin;
     const overlay = document.createElement('div');
     overlay.id = 'pin-lock';
     overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:var(--bs-body-bg,#fff);display:flex;align-items:center;justify-content:center;';
     overlay.innerHTML = `
-      <div class="card shadow p-4" style="max-width:320px;width:90%;">
-        <h2 class="h5 text-center mb-3">Enter PIN</h2>
-        <input type="password" inputmode="numeric" class="form-control form-control-lg text-center" id="pin-input" autocomplete="off">
+      <div class="card shadow p-4" style="max-width:340px;width:90%;">
+        <h2 class="h5 text-center mb-3">${hasPin ? i18n.tr('Enter PIN') : i18n.tr('Set a recovery PIN')}</h2>
+        ${hasPin
+          ? '<input type="password" inputmode="numeric" class="form-control form-control-lg text-center" id="pin-input" autocomplete="off">'
+          : '<p class="small text-muted text-center">' + i18n.tr('Biometric unlock is unavailable. Set a 4-8 digit recovery PIN to continue.') + '</p><input type="password" inputmode="numeric" class="form-control form-control-lg text-center" id="pin-new" autocomplete="off">'}
         <div class="text-danger small mt-2 text-center" id="pin-err"></div>
-        <button class="btn btn-primary w-100 mt-3" id="pin-ok">Unlock</button>
-        ${hasBiometric() ? '<button class="btn btn-outline-secondary w-100 mt-2" id="pin-bio">Unlock with biometrics</button>' : ''}
+        <button class="btn btn-primary w-100 mt-3" id="${hasPin ? 'pin-ok' : 'pin-set'}">${hasPin ? i18n.tr('Unlock') : i18n.tr('Set PIN & unlock')}</button>
+        ${hasBiometric() ? '<button class="btn btn-outline-secondary w-100 mt-2" id="pin-bio">' + i18n.tr('Unlock with biometrics') + '</button>' : ''}
       </div>`;
     document.body.appendChild(overlay);
-    const input = overlay.querySelector('#pin-input');
     const err = overlay.querySelector('#pin-err');
-    const ok = overlay.querySelector('#pin-ok');
-    const tryUnlock = async () => {
-      const h = await hashPin(input.value.trim());
-      if (h && h === pin) {
-        sessionStorage.setItem('dp_unlocked', '1');
-        overlay.remove();
-        resolve();
-      } else {
-        err.textContent = i18n.tr('Incorrect PIN');
-        input.value = '';
-        input.focus();
-      }
-    };
-    ok.addEventListener('click', tryUnlock);
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') tryUnlock(); });
     const bio = overlay.querySelector('#pin-bio');
+    const finish = () => { sessionStorage.setItem('dp_unlocked', '1'); overlay.remove(); resolve(); };
+    if (hasPin) {
+      const input = overlay.querySelector('#pin-input');
+      const ok = overlay.querySelector('#pin-ok');
+      const tryUnlock = async () => {
+        const h = await hashPin(input.value.trim());
+        if (h && h === pin) finish();
+        else { err.textContent = i18n.tr('Incorrect PIN'); input.value = ''; input.focus(); }
+      };
+      ok.addEventListener('click', tryUnlock);
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') tryUnlock(); });
+      setTimeout(() => input.focus(), 50);
+    } else {
+      const input = overlay.querySelector('#pin-new');
+      const set = overlay.querySelector('#pin-set');
+      const setPin = async () => {
+        const val = input.value.trim();
+        if (!/^\d{4,8}$/.test(val)) { err.textContent = i18n.tr('PIN must be 4-8 digits.'); input.focus(); return; }
+        await updateSettings({ pin: val });
+        finish();
+      };
+      set.addEventListener('click', setPin);
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') setPin(); });
+      setTimeout(() => input.focus(), 50);
+    }
     if (bio) bio.addEventListener('click', async () => {
       const good = await biometricUnlock();
-      if (good) { sessionStorage.setItem('dp_unlocked', '1'); overlay.remove(); resolve(); }
+      if (good) finish();
       else { err.textContent = i18n.tr('Biometric unlock failed.'); }
     });
-    setTimeout(() => input.focus(), 50);
   });
 }
 
@@ -204,6 +215,7 @@ window.App = {
   VERSION,
   navigate,
   toggleTheme,
+  restartAutoLock,
   renderCurrent,
   basePath,
   queryParams,
@@ -242,24 +254,34 @@ document.addEventListener('show.bs.modal', (e) => {
   }
 }, true);
 let autoLockTimer = null;
+let autoLockLast = Date.now();
+let autoLockBound = false;
+function autoLockBump() { autoLockLast = Date.now(); }
 function startAutoLock(settings) {
-  if (autoLockTimer) clearInterval(autoLockTimer);
+  if (autoLockTimer) { clearInterval(autoLockTimer); autoLockTimer = null; }
   const minutes = Number.isInteger(settings.autoLockMinutes) ? settings.autoLockMinutes : 5;
+  autoLockLast = Date.now();
   if (minutes <= 0) return;
-  let last = Date.now();
-  const bump = () => { last = Date.now(); };
-  ['pointerdown', 'keydown', 'touchstart', 'visibilitychange'].forEach((ev) => {
-    document.addEventListener(ev, bump, { passive: true });
-  });
+  if (!autoLockBound) {
+    ['pointerdown', 'keydown', 'touchstart', 'visibilitychange'].forEach((ev) => {
+      document.addEventListener(ev, autoLockBump, { passive: true });
+    });
+    autoLockBound = true;
+  }
   autoLockTimer = setInterval(async () => {
-    if (Date.now() - last < minutes * 60 * 1000) return;
-    last = Date.now();
+    if (Date.now() - autoLockLast < minutes * 60 * 1000) return;
+    autoLockLast = Date.now();
     if (!sessionStorage.getItem('dp_unlocked')) return;
     const s = await getSettings();
     if (!s.pin && !hasBiometric()) return;
     sessionStorage.removeItem('dp_unlocked');
     await showPinLock(s.pin || '');
   }, 15000);
+}
+
+export async function restartAutoLock() {
+  const s = await getSettings();
+  startAutoLock(s);
 }
 
 window.addEventListener('DOMContentLoaded', async () => {

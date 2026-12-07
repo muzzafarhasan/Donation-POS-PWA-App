@@ -499,6 +499,7 @@ export async function render(container) {
     if (!/^\d{4,8}$/.test(val)) { alert(i18n.tr('PIN must be 4-8 digits.')); return; }
     await updateSettings({ pin: val });
     sessionStorage.setItem('dp_unlocked', '1');
+    if (window.App && window.App.restartAutoLock) await window.App.restartAutoLock();
     alert(i18n.tr('PIN saved.'));
     render(container);
   });
@@ -506,6 +507,7 @@ export async function render(container) {
   if (clearPinBtn) {
     clearPinBtn.addEventListener('click', async () => {
       await updateSettings({ pin: '' });
+      if (window.App && window.App.restartAutoLock) await window.App.restartAutoLock();
       alert(i18n.tr('PIN cleared.'));
       render(container);
     });
@@ -634,6 +636,11 @@ export async function render(container) {
   const reg = container.querySelector('#bio-register');
   if (reg) reg.addEventListener('click', async () => {
     if (!window.PublicKeyCredential) { if (bs) bs.textContent = i18n.tr('WebAuthn not supported.'); return; }
+    const current = await getSettings();
+    if (!current.pin) {
+      alert(i18n.tr('Set a PIN first. It is the fallback if biometric unlock is unavailable.'));
+      return;
+    }
     try {
       const cred = await navigator.credentials.create({ publicKey: {
         challenge: new Uint8Array(32),
@@ -737,6 +744,7 @@ export async function render(container) {
   if (sal) sal.addEventListener('click', async () => {
     const v = parseInt(container.querySelector('#auto-lock-min').value, 10);
     await updateSettings({ autoLockMinutes: Number.isInteger(v) && v >= 0 ? v : 5 });
+    if (window.App && window.App.restartAutoLock) await window.App.restartAutoLock();
     alert(i18n.tr('Saved.'));
   });
 

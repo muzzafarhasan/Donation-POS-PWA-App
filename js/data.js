@@ -303,6 +303,7 @@ export async function getSettings() {
     cloudBackupPassphrase: typeof base.cloudBackupPassphrase === 'string' ? base.cloudBackupPassphrase : '',
     cloudBackupRetention: Number.isInteger(base.cloudBackupRetention) ? base.cloudBackupRetention : 5,
     autoLockMinutes: Number.isInteger(base.autoLockMinutes) ? base.autoLockMinutes : 5,
+    bioRecoveryHash: typeof base.bioRecoveryHash === 'string' ? base.bioRecoveryHash : '',
     pledgeReminders: base.pledgeReminders !== false,
     lastCloudBackupAt: typeof base.lastCloudBackupAt === 'string' ? base.lastCloudBackupAt : null,
     schemaVersion: SCHEMA_VERSION,
