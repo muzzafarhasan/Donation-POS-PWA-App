@@ -444,6 +444,8 @@ const patterns = [
 ];
 
 let current = 'en';
+const textOriginals = new WeakMap();
+const attrOriginals = new WeakMap();
 
 export function setLocale(l) { current = LOCALES.includes(l) ? l : 'en'; }
 export function getLocale() { return current; }
@@ -467,26 +469,59 @@ export function tr(text) {
   return out;
 }
 
+function translateTextNode(node) {
+  const original = node.nodeValue;
+  const trimmed = original.trim();
+  if (!trimmed) return;
+  const rec = textOriginals.get(node);
+  if (rec && original === rec.translated) return;
+  const translated = tr(trimmed);
+  if (translated === trimmed) return;
+  const next = original.replace(trimmed, translated);
+  textOriginals.set(node, { original, translated: next });
+  node.nodeValue = next;
+}
+
+function restoreTextNode(node) {
+  const rec = textOriginals.get(node);
+  if (rec && node.nodeValue === rec.translated) node.nodeValue = rec.original;
+}
+
+function translateAttr(el, attr) {
+  const original = el.getAttribute(attr);
+  if (!original) return;
+  const trimmed = original.trim();
+  if (!trimmed) return;
+  const recs = attrOriginals.get(el) || {};
+  const rec = recs[attr];
+  if (rec && original === rec.translated) return;
+  const translated = tr(trimmed);
+  if (translated === trimmed) return;
+  const next = original.replace(trimmed, translated);
+  recs[attr] = { original, translated: next };
+  attrOriginals.set(el, recs);
+  el.setAttribute(attr, next);
+}
+
+function restoreAttr(el, attr) {
+  const recs = attrOriginals.get(el);
+  const rec = recs && recs[attr];
+  if (rec && el.getAttribute(attr) === rec.translated) el.setAttribute(attr, rec.original);
+}
+
 export function applyTranslations(root) {
-  if (current !== 'ur' || !root) return;
+  if (!root) return;
+  const translating = current === 'ur';
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let node;
   while ((node = walker.nextNode())) {
-    const v = node.nodeValue;
-    const trimmed = v.trim();
-    if (!trimmed) continue;
-    const translated = tr(trimmed);
-    if (translated !== trimmed) {
-      node.nodeValue = v.replace(trimmed, translated);
-    }
+    if (translating) translateTextNode(node);
+    else restoreTextNode(node);
   }
   root.querySelectorAll('*').forEach((el) => {
     for (const attr of ['placeholder', 'title', 'aria-label']) {
-      const v = el.getAttribute(attr);
-      if (v) {
-        const tv = tr(v.trim());
-        if (tv !== v.trim()) el.setAttribute(attr, tv);
-      }
+      if (translating) translateAttr(el, attr);
+      else restoreAttr(el, attr);
     }
   });
 }

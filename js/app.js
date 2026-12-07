@@ -3,7 +3,7 @@ import * as i18n from './i18n.js';
 import { getSettings, updateSettings, hashPin } from './data.js';
 import * as format from './format.js';
 
-export const VERSION = '1.1.10';
+export const VERSION = '1.1.11';
 
 const routes = new Map();
 let currentCleanup = null;
@@ -87,8 +87,7 @@ async function renderCurrent() {
       const c = screen.mount(container);
       if (typeof c === 'function') currentCleanup = c;
     }
-    try { i18n.applyTranslations(container); } catch (e) {}
-    try { i18n.applyTranslations(document.getElementById('app-nav')); } catch (e) {}
+    try { i18n.applyTranslations(document.body); } catch (e) {}
   } catch (e) {
     console.error(e);
     container.innerHTML = '<div class="alert alert-danger m-3">Failed to load screen.</div>';

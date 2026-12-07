@@ -394,11 +394,13 @@ export async function render(container) {
   });
 
   container.querySelector('#lang-select').addEventListener('change', async (e) => {
-    await updateSettings({ lang: e.target.value });
-    i18n.setLocale(e.target.value);
-    document.documentElement.dir = e.target.value === 'ur' ? 'rtl' : 'ltr';
-    document.documentElement.lang = e.target.value === 'ur' ? 'ur' : 'en';
+    const lang = e.target.value;
+    i18n.setLocale(lang);
+    document.documentElement.dir = lang === 'ur' ? 'rtl' : 'ltr';
+    document.documentElement.lang = lang === 'ur' ? 'ur' : 'en';
+    await updateSettings({ lang });
     await render(container);
+    try { i18n.applyTranslations(document.body); } catch (err) {}
   });
   const s0 = await getSettings();
   document.documentElement.dir = s0.lang === 'ur' ? 'rtl' : 'ltr';
