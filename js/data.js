@@ -629,7 +629,8 @@ export async function mergeDonors(keepName, mergeName) {
 }
 
 // ---------- Denominations ----------
-export const DENOMS = [500000, 100000, 50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50, 20, 10, 5, 2, 1];
+// Supported cash values in paise: Rs 1, 2, 5, 10, 20, 50, 100, 500, 1000, 5000.
+export const DENOMS = [100, 200, 500, 1000, 2000, 5000, 10000, 50000, 100000, 500000];
 export function denomTotal(counts) {
   let t = 0;
   for (const d of DENOMS) t += d * (counts[d] || 0);

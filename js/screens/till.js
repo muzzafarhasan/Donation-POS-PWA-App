@@ -50,11 +50,23 @@ export async function render(container) {
           <label for="counted" class="form-label">Counted cash</label>
           <input type="text" inputmode="decimal" class="form-control" id="counted" value="${escapeAttr(countedBuffer)}">
           <div class="mt-2">Difference: <strong id="diff" class="${diff===0?'text-success':(diff>0?'text-primary':'text-danger')}">${formatMoney(diff)}</strong></div>
-          <h6 class="mt-3">Denomination count</h6>
-          <div class="row g-1">
-            ${DENOMS.map((d) => `<div class="col-4"><div class="input-group input-group-sm"><span class="input-group-text">${d >= 100 ? (d/100).toFixed(0) : (d/100).toFixed(2)}</span><input type="number" min="0" class="form-control denom" data-denom="${d}" value="0"></div></div>`).join('')}
+          <div class="d-flex align-items-baseline justify-content-between mt-3 mb-1">
+            <h6 class="mb-0">Cash denominations</h6>
+            <span class="small text-muted">${i18n.tr('Notes / coins')}</span>
           </div>
-          <div class="mt-2 small">Denom total: <strong id="denom-total">${formatMoney(0)}</strong></div>
+          <p class="small text-muted mb-2">${i18n.tr('Enter the number of notes or coins for each value.')}</p>
+          <div class="denom-grid">
+            ${DENOMS.map((d) => `
+              <label class="denom-card" for="denom-${d}">
+                <span class="denom-card__value">${denomLabel(d)}</span>
+                <input type="number" min="0" step="1" inputmode="numeric" class="form-control denom" id="denom-${d}" data-denom="${d}" value="" placeholder="0" aria-label="${escapeAttr(i18n.tr('Count of') + ' ' + denomLabel(d))}">
+                <span class="denom-card__subtotal" data-denom-subtotal="${d}"></span>
+              </label>`).join('')}
+          </div>
+          <div class="denom-total-row mt-2">
+            <span class="small text-muted">${i18n.tr('Denomination total')}</span>
+            <strong id="denom-total">${formatMoney(0)}</strong>
+          </div>
           <div class="mt-2"><input type="file" accept="image/*" class="form-control form-control-sm" id="close-photo"></div>
           <button class="btn btn-outline-primary mt-3" id="close-day" type="button">Close day (requires 2nd approval)</button>
         </div>
@@ -76,8 +88,12 @@ export async function render(container) {
   // denom total
   const updateDenom = () => {
     const counts = {};
-    container.querySelectorAll('.denom').forEach((inp) => { counts[inp.dataset.denom] = parseInt(inp.value, 10) || 0; });
+    container.querySelectorAll('.denom').forEach((inp) => { counts[inp.dataset.denom] = Math.max(0, parseInt(inp.value, 10) || 0); });
     const total = denomTotal(counts);
+    container.querySelectorAll('[data-denom-subtotal]').forEach((el) => {
+      const d = parseInt(el.dataset.denomSubtotal, 10);
+      el.textContent = counts[d] ? '+ ' + denomLabel(d * counts[d]) : '';
+    });
     const el = container.querySelector('#denom-total');
     if (el) el.textContent = formatMoney(total);
     // sync counted buffer
@@ -120,6 +136,11 @@ export async function render(container) {
       alert(i18n.tr('Day closed. Variance:') + ' ' + formatMoney(diff));
     });
   }
+}
+
+function denomLabel(paise) {
+  if (paise < 100) return 'Rs ' + (paise / 100).toFixed(2);
+  return 'Rs ' + (paise / 100).toLocaleString('en-PK');
 }
 
 function newId() { return (crypto && crypto.randomUUID) ? crypto.randomUUID() : 'c_' + Date.now(); }

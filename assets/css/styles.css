@@ -238,6 +238,71 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   .card { box-shadow: none; border: 1px solid #ccc; }
 }
 
+/* Cash denomination counter */
+.denom-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+@media (min-width: 576px) {
+  .denom-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 992px) {
+  .denom-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+.denom-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.55rem 0.6rem 0.45rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  cursor: text;
+  transition: border-color .15s ease, box-shadow .15s ease, background .15s ease;
+}
+.denom-card:hover { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); }
+.denom-card:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+  background: var(--card-bg);
+}
+.denom-card__value {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.denom-card .form-control {
+  padding: 0.35rem 0.4rem;
+  border-radius: 8px;
+  font-size: 1.05rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.denom-card .form-control:focus { box-shadow: none; }
+.denom-card input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+.denom-card input[type="number"]::-webkit-inner-spin-button,
+.denom-card input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.denom-card__subtotal {
+  min-height: 0.95rem;
+  color: var(--accent);
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.denom-total-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem 0.7rem;
+  background: var(--accent-soft);
+  border-radius: 10px;
+}
+.denom-total-row strong { font-variant-numeric: tabular-nums; }
+
 /* Kiosk mode */
 body.kiosk .btn { font-size: 1.2rem; padding: 1rem 1.25rem; }
 body.kiosk .app-nav__link { min-width: 72px; font-size: 0.8rem; }
