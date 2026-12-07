@@ -2,7 +2,7 @@ import { onDataChange } from './data.js';
 import { getSettings, updateSettings, hashPin } from './data.js';
 import * as format from './format.js';
 
-export const VERSION = '1.0.23';
+export const VERSION = '1.0.25';
 
 const routes = new Map();
 let currentCleanup = null;
@@ -246,10 +246,10 @@ window.addEventListener('DOMContentLoaded', async () => {
     document.dispatchEvent(new CustomEvent('installavailable'));
   });
   // register routes
-  const [home, donate, receipts, donors, till, reports, settings] = await Promise.all([
+  const [home, donate, receipts, donors, till, reports, settings, verify] = await Promise.all([
     import('./screens/home.js'), import('./screens/donate.js'), import('./screens/receipts.js'),
     import('./screens/donors.js'), import('./screens/till.js'), import('./screens/reports.js'),
-    import('./screens/settings.js'),
+    import('./screens/settings.js'), import('./screens/verify.js'),
   ]);
   registerRoute('#/', home);
   registerRoute('#/donate', donate);
@@ -258,6 +258,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   registerRoute('#/till', till);
   registerRoute('#/reports', reports);
   registerRoute('#/settings', settings);
+  registerRoute('#/verify', verify);
   if (!location.hash) location.hash = '#/';
   await renderCurrent();
 });

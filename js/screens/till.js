@@ -54,6 +54,7 @@ export async function render(container) {
             ${DENOMS.map((d) => `<div class="col-4"><div class="input-group input-group-sm"><span class="input-group-text">${d >= 100 ? (d/100).toFixed(0) : (d/100).toFixed(2)}</span><input type="number" min="0" class="form-control denom" data-denom="${d}" value="0"></div></div>`).join('')}
           </div>
           <div class="mt-2 small">Denom total: <strong id="denom-total">${formatMoney(0)}</strong></div>
+          <div class="mt-2"><input type="file" accept="image/*" class="form-control form-control-sm" id="close-photo"></div>
           <button class="btn btn-outline-primary mt-3" id="close-day" type="button">Close day (requires 2nd approval)</button>
         </div>
       </div>
@@ -98,6 +99,13 @@ export async function render(container) {
       if (!ok) { alert('Invalid approver PIN.'); return; }
       const counted = paiseFromBuffer(countedBuffer) || 0;
       const diff = counted - expectedCash;
+      let photo = '';
+      const f = container.querySelector('#close-photo');
+      if (f && f.files && f.files[0]) {
+        photo = await new Promise((res) => {
+          const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(f.files[0]);
+        });
+      }
       await saveClose({
         id: newId(),
         date: today,
@@ -105,6 +113,7 @@ export async function render(container) {
         countedCash: counted,
         variance: diff,
         approvedBy: name,
+        photo,
         createdAt: new Date().toISOString(),
       });
       alert('Day closed. Variance: ' + formatMoney(diff));

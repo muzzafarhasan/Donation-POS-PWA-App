@@ -7,6 +7,8 @@ const pledgesStore = localforage.createInstance({ name: 'DonationPOS', storeName
 const campaignsStore = localforage.createInstance({ name: 'DonationPOS', storeName: 'campaigns' });
 const closesStore = localforage.createInstance({ name: 'DonationPOS', storeName: 'closes' });
 const shiftsStore = localforage.createInstance({ name: 'DonationPOS', storeName: 'shifts' });
+const expensesStore = localforage.createInstance({ name: 'DonationPOS', storeName: 'expenses' });
+const inventoryStore = localforage.createInstance({ name: 'DonationPOS', storeName: 'inventory' });
 
 const DEFAULT_PURPOSES = ['General', 'Prasad', 'Construction', 'Maintenance', 'Festival', 'Other'];
 const SCHEMA_VERSION = 3;
@@ -74,7 +76,7 @@ export async function getDonations() {
   for (const d of list) {
     if (!d || typeof d !== 'object') continue;
     if (typeof d.id !== 'string' || !d.id) continue;
-    if (!Number.isInteger(d.amount) || d.amount < 0) continue;
+    if (!Number.isInteger(d.amount)) continue;
     if (typeof d.createdAt !== 'string') continue;
     out.push({
       id: d.id,
@@ -85,6 +87,7 @@ export async function getDonations() {
       note: typeof d.note === 'string' ? d.note : '',
       createdAt: d.createdAt,
       campaignId: typeof d.campaignId === 'string' ? d.campaignId : '',
+      branch: typeof d.branch === 'string' ? d.branch : 'Main',
       photo: typeof d.photo === 'string' ? d.photo : '',
       pledgeId: typeof d.pledgeId === 'string' ? d.pledgeId : '',
       donationType: d.donationType === 'inkind' ? 'inkind' : 'cash',
@@ -168,6 +171,9 @@ export async function getSettings() {
     activeRole: typeof base.activeRole === 'string' ? base.activeRole : 'admin',
     orgRegNo: typeof base.orgRegNo === 'string' ? base.orgRegNo : '',
     taxExemptionNo: typeof base.taxExemptionNo === 'string' ? base.taxExemptionNo : '',
+    branches: Array.isArray(base.branches) && base.branches.length ? base.branches : ['Main'],
+    receiptFooter: typeof base.receiptFooter === 'string' ? base.receiptFooter : '',
+    receiptLogo: typeof base.receiptLogo === 'string' ? base.receiptLogo : '',
     campaignsEnabled: base.campaignsEnabled !== false,
     kioskMode: !!base.kioskMode,
     lang: base.lang === 'ur' ? 'ur' : 'en',
@@ -606,6 +612,115 @@ export async function endShift(id, counted) {
   await audit('shift.ended', { id, variance: list[idx].variance });
   notify();
   return list[idx];
+}
+
+// ---------- Expenses ----------
+export async function getExpenses() {
+  const list = await safeGet(expensesStore, 'list', []);
+  return Array.isArray(list) ? list : [];
+}
+export async function saveExpense(e) {
+  const list = await getExpenses();
+  const idx = list.findIndex((x) => x.id === e.id);
+  if (idx >= 0) list[idx] = e; else list.push(e);
+  await expensesStore.setItem('list', list);
+  await audit('expense.saved', { id: e.id, amount: e.amount, category: e.category });
+  notify();
+  return e;
+}
+export async function deleteExpense(id) {
+  const list = await getExpenses();
+  await expensesStore.setItem('list', list.filter((x) => x.id !== id));
+  await audit('expense.deleted', { id });
+  notify();
+}
+
+// ---------- Inventory (in-kind stock) ----------
+export async function getInventory() {
+  const list = await safeGet(inventoryStore, 'list', []);
+  return Array.isArray(list) ? list : [];
+}
+export async function adjustInventory(item, delta) {
+  const list = await getInventory();
+  const idx = list.findIndex((x) => x.item.toLowerCase() === String(item).toLowerCase());
+  if (idx >= 0) {
+    list[idx].quantity = (list[idx].quantity || 0) + delta;
+    list[idx].updatedAt = new Date().toISOString();
+  } else if (delta > 0) {
+    list.push({ item, quantity: delta, updatedAt: new Date().toISOString() });
+  }
+  await inventoryStore.setItem('list', list);
+  await audit('inventory.adjusted', { item, delta });
+  notify();
+  return list;
+}
+
+// ---------- Refunds / reversals ----------
+export async function refundDonation(originalId, reason) {
+  const donations = await getDonations();
+  const orig = donations.find((d) => d.id === originalId);
+  if (!orig) return null;
+  const r = {
+    id: newId(),
+    amount: -Math.abs(orig.amount),
+    donorName: orig.donorName,
+    purpose: orig.purpose,
+    mode: orig.mode,
+    note: 'Refund: ' + (reason || '') + ' (orig ' + originalId + ')',
+    createdAt: new Date().toISOString(),
+    campaignId: orig.campaignId,
+    photo: '',
+    pledgeId: orig.pledgeId,
+    donationType: orig.donationType,
+    item: orig.item,
+    quantity: orig.quantity,
+    refundOf: originalId,
+  };
+  await saveDonation(r);
+  await audit('donation.refunded', { original: originalId, refund: r.id, reason });
+  return r;
+}
+
+// ---------- Split allocations ----------
+// A donation may carry allocations: [{campaignId, amount}]. Helper to validate.
+export function normalizeAllocations(allocs, total) {
+  if (!Array.isArray(allocs)) return [];
+  let sum = 0;
+  const out = [];
+  for (const a of allocs) {
+    if (!a || typeof a.campaignId !== 'string') continue;
+    const amt = Number.isInteger(a.amount) ? a.amount : Math.round((parseFloat(a.amount) || 0) * 100);
+    if (amt <= 0) continue;
+    out.push({ campaignId: a.campaignId, amount: amt });
+    sum += amt;
+  }
+  if (total && sum !== total) return out; // caller may warn
+  return out;
+}
+
+// ---------- Branches / locations ----------
+export async function getBranches() {
+  const s = await getSettings();
+  return Array.isArray(s.branches) ? s.branches : ['Main'];
+}
+export async function saveBranches(list) {
+  await updateSettings({ branches: Array.isArray(list) ? list : [] });
+}
+
+// ---------- Donor tiers ----------
+export function donorTier(totalPaise) {
+  const t = totalPaise || 0;
+  if (t >= 10000000) return 'Patron';
+  if (t >= 5000000) return 'Sustainer';
+  if (t >= 1000000) return 'Supporter';
+  return 'Friend';
+}
+
+// ---------- Receipt verification ----------
+export async function findDonationByCode(code) {
+  const donations = await getDonations();
+  const c = String(code || '').toUpperCase().replace(/-/g, '').slice(0, 8);
+  return donations.find((d) => (d.id || '').replace(/-/g, '').slice(0, 8).toUpperCase() === c) || null;
 }
 
 // ---------- Recurring pledge collection ----------

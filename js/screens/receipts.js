@@ -1,4 +1,4 @@
-import { getDonations, deleteDonation, getSettings, saveDonation } from '../data.js';
+import { getDonations, deleteDonation, getSettings, saveDonation, refundDonation } from '../data.js';
 import { formatMoney } from '../format.js';
 
 export const title = 'Receipts';
@@ -92,12 +92,13 @@ async function viewReceipt(d) {
               <tr><th>Type</th><td>${escapeHtml(d.donationType || 'cash')}${d.item ? ' · ' + escapeHtml(d.item) + ' x' + escapeHtml(String(d.quantity || 1)) : ''}</td></tr>
               <tr><th>Note</th><td>${escapeHtml(d.note || '')}</td></tr>
               <tr><th>Receipt #</th><td>${escapeHtml(d.id)}</td></tr>
-              <tr><th>Verify code</th><td><code>${escapeHtml(code)}</code> <button class="btn btn-sm btn-outline-secondary ms-1" id="copy-code">Copy</button></td></tr>
+              <tr><th>Verify code</th><td><code>${escapeHtml(code)}</code> <button class="btn btn-sm btn-outline-secondary ms-1" id="copy-code">Copy</button> <a class="ms-1 small" href="#/verify?code=${escapeAttr(code)}">Verify</a></td></tr>
             </table>
             ${d.photo ? `<div class="mt-2 text-center"><img src="${escapeAttr(d.photo)}" alt="slip" style="max-width:100%;border-radius:8px;"></div>` : ''}
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+            <button type="button" class="btn btn-outline-warning" id="refund-receipt">Refund</button>
             <button type="button" class="btn btn-outline-secondary" id="thermal-receipt">Thermal</button>
             <button type="button" class="btn btn-primary" id="print-receipt">Print</button>
           </div>
@@ -108,6 +109,17 @@ async function viewReceipt(d) {
     document.getElementById('print-receipt').addEventListener('click', () => printReceipt(d, settings));
     const th = document.getElementById('thermal-receipt');
     if (th) th.addEventListener('click', () => thermalPrint(d, settings));
+    const rf = document.getElementById('refund-receipt');
+    if (rf) rf.addEventListener('click', async () => {
+      const reason = prompt('Reason for refund (optional):') || '';
+      await refundDonation(d.id, reason);
+      const modalEl = document.getElementById('receiptModal');
+      const m = bootstrap.Modal.getInstance(modalEl);
+      if (m) m.hide();
+      // reload receipts list
+      const container = document.querySelector('main');
+      if (container) await render(container);
+    });
     const cb = document.getElementById('copy-code');
     if (cb) cb.addEventListener('click', () => {
       navigator.clipboard && navigator.clipboard.writeText(code);

@@ -1,4 +1,4 @@
-import { getSettings, saveDonation, newId, getCampaigns, detectAnomalies, getDonations } from '../data.js';
+import { getSettings, saveDonation, newId, getCampaigns, detectAnomalies, getDonations, getBranches, adjustInventory } from '../data.js';
 import { formatMoney, paiseFromBuffer, paiseToBuffer, isValidAmount } from '../format.js';
 
 export const title = 'New donation';
@@ -49,13 +49,18 @@ export async function render(container) {
             ${purposes.map((p) => `<option value="${escapeAttr(p)}">${escapeHtml(p)}</option>`).join('')}
           </select>
         </div>
+        <div class="mb-3" id="branch-wrap">
+          <label for="branch" class="form-label">Branch / location</label>
+          <select class="form-select" id="branch"></select>
+        </div>
         <div class="mb-3" id="campaign-wrap">
           <label for="campaign" class="form-label">Campaign (optional)</label>
           <select class="form-select" id="campaign"><option value="">— None —</option></select>
         </div>
         <div class="mb-3">
-          <label for="photo" class="form-label">Photo of receipt/slip (optional)</label>
+                     <label for="photo" class="form-label">Photo of receipt/slip (optional)</label>
           <input type="file" accept="image/*" capture="environment" class="form-control" id="photo">
+          <button type="button" class="btn btn-outline-secondary btn-sm mt-1" id="ocr-btn">OCR amount from photo <span class="badge bg-warning text-dark">Experimental</span></button>
         </div>
         <div class="mb-3">
           <label class="form-label">Payment mode</label>
@@ -87,6 +92,11 @@ export async function render(container) {
   if (campSel) {
     campSel.innerHTML = '<option value="">— None —</option>' + campaigns.map((c) => `<option value="${escapeAttr(c.id)}">${escapeHtml(c.name)}</option>`).join('');
   }
+  const branches = await getBranches();
+  const branchSel = container.querySelector('#branch');
+  if (branchSel) {
+    branchSel.innerHTML = branches.map((b) => `<option value="${escapeAttr(b)}">${escapeHtml(b)}</option>`).join('');
+  }
   const amountInput = container.querySelector('#amount');
   amountInput.addEventListener('input', (e) => {
     buffer = e.target.value;
@@ -109,6 +119,30 @@ export async function render(container) {
         if (m) { buffer = m[0]; amountInput.value = buffer; }
       };
       rec.start();
+    });
+  }
+  const ocrBtn = container.querySelector('#ocr-btn');
+  if (ocrBtn) {
+    ocrBtn.addEventListener('click', async () => {
+      const fileInput = container.querySelector('#photo');
+      if (!fileInput || !fileInput.files || !fileInput.files[0]) { alert('Select a photo first.'); return; }
+      ocrBtn.disabled = true;
+      ocrBtn.textContent = 'OCR...';
+      try {
+        if (!window.Tesseract) {
+          await new Promise((res, rej) => {
+            const s = document.createElement('script');
+            s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+            s.onload = res; s.onerror = rej;
+            document.head.appendChild(s);
+          });
+        }
+        const { data } = await window.Tesseract.recognize(fileInput.files[0], 'eng');
+        const m = (data && data.text || '').match(/[\d.,]+/);
+        if (m) { buffer = m[0]; amountInput.value = buffer; }
+        else alert('No number found.');
+      } catch (e) { alert('OCR failed: ' + (e && e.message ? e.message : e)); }
+      finally { ocrBtn.disabled = false; ocrBtn.textContent = 'OCR amount from photo'; }
     });
   }
   container.querySelectorAll('.quick').forEach((btn) => {
@@ -158,6 +192,7 @@ export async function render(container) {
       mode,
       note,
       campaignId,
+      branch: container.querySelector('#branch') ? container.querySelector('#branch').value : 'Main',
       photo,
       createdAt: new Date().toISOString(),
       donationType,
@@ -168,6 +203,9 @@ export async function render(container) {
     const flags = detectAnomalies(donation, recentAll);
     if (flags.length && !confirm('Anomaly detected: ' + flags.join('; ') + '. Save anyway?')) return;
     await saveDonation(donation);
+    if (donationType === 'inkind' && item) {
+      try { await adjustInventory(item, quantity || 1); } catch (e) { console.error(e); }
+    }
     buffer = '';
     // confirmation
     window.App && window.App.navigate('#/');

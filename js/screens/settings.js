@@ -1,4 +1,4 @@
-import { getDonations, getSettings, exportBackup, validateBackup, applyBackup, clearAll, updateSettings, encryptBackup, decryptBackup, loadSampleData, getCampaigns, saveCampaign, deleteCampaign, getPledges, savePledge, deletePledge, collectPledge, getRoles, saveRole, deleteRole, verifyAudit, verifyDonations, importDonationsFromRows, parseCSV, reconcileSettlements, getShifts, startShift, endShift } from '../data.js';
+import { getDonations, getSettings, exportBackup, validateBackup, applyBackup, clearAll, updateSettings, encryptBackup, decryptBackup, loadSampleData, getCampaigns, saveCampaign, deleteCampaign, getPledges, savePledge, deletePledge, collectPledge, getRoles, saveRole, deleteRole, verifyAudit, verifyDonations, importDonationsFromRows, parseCSV, reconcileSettlements, getShifts, startShift, endShift, getExpenses, saveExpense, deleteExpense, getInventory, adjustInventory, getBranches, saveBranches } from '../data.js';
 import { formatMoney } from '../format.js';
 import { isBackupStale } from '../data.js';
 
@@ -123,6 +123,83 @@ export async function render(container) {
             <input type="number" class="form-control" id="camp-target" placeholder="Target (Rs)">
             <button class="btn btn-outline-primary" id="camp-add" type="button">Add</button>
           </div>
+        </div>
+      </div>
+
+      <!-- Expenses -->
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6 mb-2">Expenses (outflows)</h2>
+          <div id="expenses-list" class="mb-2"></div>
+          <div class="row g-2 mb-2">
+            <div class="col-6"><input type="text" class="form-control" id="exp-cat" placeholder="Category"></div>
+            <div class="col-6"><input type="number" step="0.01" class="form-control" id="exp-amount" placeholder="Amount (Rs)"></div>
+            <div class="col-12"><input type="text" class="form-control" id="exp-note" placeholder="Note"></div>
+          </div>
+          <button class="btn btn-outline-primary btn-sm" id="exp-add" type="button">Add expense</button>
+        </div>
+      </div>
+
+      <!-- Inventory -->
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6 mb-2">In-kind inventory</h2>
+          <div id="inventory-list" class="mb-2"></div>
+          <div class="row g-2 mb-2">
+            <div class="col-6"><input type="text" class="form-control" id="inv-item" placeholder="Item"></div>
+            <div class="col-6"><input type="number" class="form-control" id="inv-qty" placeholder="Qty (±)"></div>
+          </div>
+          <button class="btn btn-outline-primary btn-sm" id="inv-add" type="button">Adjust stock</button>
+        </div>
+      </div>
+
+      <!-- Branches -->
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6 mb-2">Branches / locations</h2>
+          <div id="branches-list" class="mb-2"></div>
+          <div class="input-group mb-2">
+            <input type="text" class="form-control" id="branch-name" placeholder="Branch name">
+            <button class="btn btn-outline-primary" id="branch-add" type="button">Add</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Receipt template -->
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6 mb-2">Receipt template</h2>
+          <div class="mb-2"><input type="text" class="form-control" id="receipt-footer" placeholder="Footer text (e.g. Thank you)" value="${escapeAttr(settings.receiptFooter || '')}"></div>
+          <button class="btn btn-outline-primary btn-sm" id="receipt-tpl-save" type="button">Save footer</button>
+        </div>
+      </div>
+
+      <!-- Notifications (experimental) -->
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6 mb-2">Notifications <span class="badge bg-warning text-dark">Experimental</span></h2>
+          <p class="small text-muted">Request browser notification permission for due-pledge and backup reminders.</p>
+          <button class="btn btn-outline-primary btn-sm" id="notif-enable" type="button">Enable notifications</button>
+          <button class="btn btn-outline-secondary btn-sm" id="notif-test" type="button">Test</button>
+        </div>
+      </div>
+
+      <!-- Biometric (experimental) -->
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6 mb-2">Biometric unlock <span class="badge bg-warning text-dark">Experimental</span></h2>
+          <p class="small text-muted">WebAuthn. Requires HTTPS and a supporting device.</p>
+          <button class="btn btn-outline-primary btn-sm" id="bio-register" type="button">Register credential</button>
+          <button class="btn btn-outline-secondary btn-sm" id="bio-auth" type="button">Authenticate</button>
+          <div id="bio-status" class="small mt-1"></div>
+        </div>
+      </div>
+
+      <!-- Cloud backup (experimental) -->
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6 mb-2">Cloud backup <span class="badge bg-warning text-dark">Experimental</span></h2>
+          <p class="small text-muted">Automated upload requires a connected storage provider. Use Export backup for now; connect an integration to enable cloud sync.</p>
         </div>
       </div>
 
@@ -421,6 +498,117 @@ export async function render(container) {
     container.querySelector('#camp-name').value = '';
     container.querySelector('#camp-target').value = '';
     renderCampaigns();
+  });
+
+  // Expenses list + add
+  const renderExpenses = async () => {
+    const list = await getExpenses();
+    const el = container.querySelector('#expenses-list');
+    if (!el) return;
+    el.innerHTML = list.map((e) => `<div class="d-flex justify-content-between align-items-center mb-1"><span>${escapeHtml(e.category || 'Expense')} — ${formatMoney(e.amount)} ${e.note ? '· ' + escapeHtml(e.note) : ''}</span><button class="btn btn-sm btn-outline-danger del-exp" data-id="${escapeAttr(e.id)}">x</button></div>`).join('') || '<div class="text-muted small">No expenses.</div>';
+    el.querySelectorAll('.del-exp').forEach((b) => b.addEventListener('click', async () => { await deleteExpense(b.dataset.id); renderExpenses(); }));
+  };
+  renderExpenses();
+  container.querySelector('#exp-add').addEventListener('click', async () => {
+    const cat = container.querySelector('#exp-cat').value.trim() || 'Expense';
+    const amt = Math.round((parseFloat(container.querySelector('#exp-amount').value) || 0) * 100);
+    if (amt <= 0) { alert('Amount required.'); return; }
+    await saveExpense({ id: 'exp-' + Date.now(), category: cat, amount: amt, note: container.querySelector('#exp-note').value.trim(), createdAt: new Date().toISOString() });
+    container.querySelector('#exp-cat').value = '';
+    container.querySelector('#exp-amount').value = '';
+    container.querySelector('#exp-note').value = '';
+    renderExpenses();
+  });
+
+  // Inventory list + adjust
+  const renderInventory = async () => {
+    const list = await getInventory();
+    const el = container.querySelector('#inventory-list');
+    if (!el) return;
+    el.innerHTML = list.map((i) => `<div class="d-flex justify-content-between align-items-center mb-1"><span>${escapeHtml(i.item)} — ${escapeHtml(String(i.quantity))}</span></div>`).join('') || '<div class="text-muted small">No stock.</div>';
+  };
+  renderInventory();
+  container.querySelector('#inv-add').addEventListener('click', async () => {
+    const item = container.querySelector('#inv-item').value.trim();
+    const qty = parseInt(container.querySelector('#inv-qty').value, 10);
+    if (!item || isNaN(qty)) { alert('Item and quantity required.'); return; }
+    await adjustInventory(item, qty);
+    container.querySelector('#inv-item').value = '';
+    container.querySelector('#inv-qty').value = '';
+    renderInventory();
+  });
+
+  // Branches list + add
+  const renderBranches = async () => {
+    const list = await getBranches();
+    const el = container.querySelector('#branches-list');
+    if (!el) return;
+    el.innerHTML = list.map((b) => `<div class="d-flex justify-content-between align-items-center mb-1"><span>${escapeHtml(b)}</span><button class="btn btn-sm btn-outline-danger del-branch" data-name="${escapeAttr(b)}">x</button></div>`).join('');
+    el.querySelectorAll('.del-branch').forEach((btn) => btn.addEventListener('click', async () => {
+      const name = btn.dataset.name;
+      const list = (await getBranches()).filter((x) => x !== name);
+      if (list.length === 0) list.push('Main');
+      await saveBranches(list);
+      renderBranches();
+    }));
+  };
+  renderBranches();
+  container.querySelector('#branch-add').addEventListener('click', async () => {
+    const name = container.querySelector('#branch-name').value.trim();
+    if (!name) return;
+    const list = await getBranches();
+    if (!list.includes(name)) list.push(name);
+    await saveBranches(list);
+    container.querySelector('#branch-name').value = '';
+    renderBranches();
+  });
+
+  // Receipt template save
+  const tplBtn = container.querySelector('#receipt-tpl-save');
+  if (tplBtn) tplBtn.addEventListener('click', async () => {
+    const footer = container.querySelector('#receipt-footer').value.trim();
+    await updateSettings({ receiptFooter: footer });
+    alert('Saved.');
+  });
+
+  // Notifications
+  const ne = container.querySelector('#notif-enable');
+  if (ne) ne.addEventListener('click', async () => {
+    if (!('Notification' in window)) { alert('Not supported.'); return; }
+    const p = await Notification.requestPermission();
+    alert('Permission: ' + p);
+  });
+  const nt = container.querySelector('#notif-test');
+  if (nt) nt.addEventListener('click', () => {
+    if (Notification && Notification.permission === 'granted') {
+      new Notification('Donation POS', { body: 'Test notification' });
+    } else { alert('Enable notifications first.'); }
+  });
+
+  // Biometric
+  const bs = container.querySelector('#bio-status');
+  const reg = container.querySelector('#bio-register');
+  if (reg) reg.addEventListener('click', async () => {
+    if (!window.PublicKeyCredential) { if (bs) bs.textContent = 'WebAuthn not supported.'; return; }
+    try {
+      const cred = await navigator.credentials.create({ publicKey: {
+        challenge: new Uint8Array(32),
+        rp: { name: 'Donation POS' },
+        user: { id: new Uint8Array([1]), name: 'cashier', displayName: 'Cashier' },
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+        timeout: 60000,
+      } });
+      localStorage.setItem('dp_bio_cred', JSON.stringify(cred.id));
+      if (bs) bs.textContent = 'Registered.';
+    } catch (e) { if (bs) bs.textContent = 'Failed: ' + (e && e.message ? e.message : e); }
+  });
+  const auth = container.querySelector('#bio-auth');
+  if (auth) auth.addEventListener('click', async () => {
+    if (!window.PublicKeyCredential) { if (bs) bs.textContent = 'WebAuthn not supported.'; return; }
+    try {
+      await navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32), timeout: 60000 } });
+      if (bs) bs.textContent = 'Authenticated.';
+    } catch (e) { if (bs) bs.textContent = 'Failed: ' + (e && e.message ? e.message : e); }
   });
 
   // Pledges list + add

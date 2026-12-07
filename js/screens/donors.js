@@ -1,4 +1,4 @@
-import { getDonations, donorSimilarity, mergeDonors } from '../data.js';
+import { getDonations, donorSimilarity, mergeDonors, donorTier } from '../data.js';
 import { formatMoney } from '../format.js';
 import { aggregateDonors } from '../data.js';
 
@@ -69,7 +69,7 @@ function showDonor(d) {
             <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
           </div>
           <div class="modal-body">
-            <div class="mb-2"><strong>Total:</strong> ${formatMoney(d.total)} &nbsp; <strong>Count:</strong> ${d.count}</div>
+            <div class="mb-2"><strong>Total:</strong> ${formatMoney(d.total)} &nbsp; <strong>Count:</strong> ${d.count} &nbsp; <span class="badge bg-secondary">${escapeHtml(donorTier(d.total))}</span></div>
             <ul class="list-group">
               ${d.donations.slice().sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||'')).map((x)=>`
                 <li class="list-group-item d-flex justify-content-between">
