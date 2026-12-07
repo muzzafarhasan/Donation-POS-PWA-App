@@ -152,8 +152,38 @@ async function viewReceipt(d) {
   });
 }
 
+async function loadQR() {
+  if (window.QRCode) return;
+  await new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js';
+    s.onload = res; s.onerror = rej;
+    document.head.appendChild(s);
+  });
+}
+
+async function qrDataUrl(text, size) {
+  size = size || 160;
+  try { await loadQR(); } catch (e) { console.error(e); return ''; }
+  if (!window.QRCode) return '';
+  const div = document.createElement('div');
+  div.style.position = 'absolute'; div.style.left = '-9999px';
+  document.body.appendChild(div);
+  try { new window.QRCode(div, { text, width: size, height: size }); } catch (e) { console.error(e); }
+  await new Promise((r) => setTimeout(r, 80));
+  let url = '';
+  const canvas = div.querySelector('canvas');
+  if (canvas) { try { url = canvas.toDataURL('image/png'); } catch (e) {} }
+  if (!url) { const img = div.querySelector('img'); if (img) url = img.src; }
+  div.remove();
+  return url;
+}
+
 async function printReceipt(d, settings) {
   settings = settings || await getSettings();
+  const code = (d.id || '').replace(/-/g, '').slice(0, 8).toUpperCase();
+  const verifyUrl = location.origin + location.pathname + '#/verify?code=' + code;
+  const qrUrl = await qrDataUrl(verifyUrl, 160);
   const w = window.open('', '_blank');
   if (!w) return;
   w.document.write(`<!DOCTYPE html><html><head><title>Receipt</title>
@@ -176,7 +206,10 @@ async function printReceipt(d, settings) {
       <tr><th>Mode</th><td>${escapeHtml(d.mode||'')}</td></tr>
       <tr><th>Note</th><td>${escapeHtml(d.note||'')}</td></tr>
       <tr><th>Receipt #</th><td>${escapeHtml(d.id)}</td></tr>
+      <tr><th>Verify code</th><td><code>${escapeHtml(code)}</code></td></tr>
     </table>
+    ${qrUrl ? `<div class="text-center" style="margin-top:12px;"><img src="${qrUrl}" alt="QR" width="160" height="160"><div class="org" style="margin-top:4px;">Scan to verify receipt</div></div>` : ''}
+    <div class="org" style="margin-top:8px;">${escapeHtml(verifyUrl)}</div>
     </body></html>`);
   w.document.close();
   w.focus();
@@ -220,6 +253,8 @@ function showUndoToast(d, container) {
 
 async function thermalPrint(d, settings) {
   settings = settings || await getSettings();
+  const code = (d.id || '').replace(/-/g, '').slice(0, 8).toUpperCase();
+  const verifyUrl = location.origin + location.pathname + '#/verify?code=' + code;
   const lines = [];
   const esc = (s) => String(s || '');
   lines.push(esc(settings.orgName || 'Donation Receipt'));
@@ -230,12 +265,30 @@ async function thermalPrint(d, settings) {
   lines.push('Purpose: ' + (d.purpose || ''));
   lines.push('Mode: ' + (d.mode || ''));
   lines.push('Receipt #: ' + d.id);
+  lines.push('Verify code: ' + code);
+  lines.push('Verify: ' + verifyUrl);
   // Build ESC/POS bytes
   const enc = new TextEncoder();
   const parts = [];
   parts.push(new Uint8Array([0x1b, 0x40])); // init
   parts.push(new Uint8Array([0x1b, 0x61, 0x01])); // center
   for (const l of lines) { parts.push(enc.encode(l + '\n')); }
+  // ESC/POS QR code for verification link
+  try {
+    const data = new TextEncoder().encode(verifyUrl);
+    const storeHeader = [0x1d, 0x28, 0x6b, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00];
+    parts.push(new Uint8Array(storeHeader));
+    parts.push(new Uint8Array([0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x43, 0x06])); // module size
+    parts.push(new Uint8Array([0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x45, 0x31])); // error correction M
+    const len = data.length + 3;
+    const pL = len & 0xff;
+    const pH = (len >> 8) & 0xff;
+    const store = [0x1d, 0x28, 0x6b, pL, pH, 0x31, 0x50, 0x30];
+    parts.push(new Uint8Array(store));
+    parts.push(data);
+    parts.push(new Uint8Array([0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x51, 0x30])); // print
+    parts.push(new Uint8Array([0x0a]));
+  } catch (e) { /* ignore */ }
   parts.push(new Uint8Array([0x1d, 0x56, 0x00])); // cut
   let len = 0; for (const p of parts) len += p.length;
   const out = new Uint8Array(len);

@@ -2,7 +2,7 @@ import { onDataChange } from './data.js';
 import { getSettings, updateSettings, hashPin } from './data.js';
 import * as format from './format.js';
 
-export const VERSION = '1.0.28';
+export const VERSION = '1.0.29';
 
 const routes = new Map();
 let currentCleanup = null;
