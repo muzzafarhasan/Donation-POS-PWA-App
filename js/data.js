@@ -308,6 +308,8 @@ export async function getSettings() {
     gdriveClientId: typeof base.gdriveClientId === 'string' ? base.gdriveClientId : '',
     cloudAutoBackup: base.cloudAutoBackup !== false,
     cloudEncrypt: !!base.cloudEncrypt,
+    cloudKeyMode: base.cloudKeyMode === 'device' ? 'device' : '',
+    cloudKeyEnvelope: base.cloudKeyEnvelope && typeof base.cloudKeyEnvelope === 'object' ? base.cloudKeyEnvelope : null,
     cloudBackupRetention: Number.isInteger(base.cloudBackupRetention) ? base.cloudBackupRetention : 5,
     autoLockMinutes: Number.isInteger(base.autoLockMinutes) ? base.autoLockMinutes : 5,
     bioRecoveryHash: typeof base.bioRecoveryHash === 'string' ? base.bioRecoveryHash : '',

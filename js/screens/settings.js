@@ -14,6 +14,13 @@ export async function render(container) {
   const max = dates[dates.length - 1] || '—';
   const isDark = (settings.theme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark';
   const stale = isBackupStale(settings);
+  const deviceKeyConfigured = settings.cloudKeyMode === 'device' && !!settings.cloudKeyEnvelope;
+  const deviceKeyReady = deviceKeyConfigured ? !!(await cloudBackup.getDeviceKey()) : false;
+  const deviceKeyStatus = deviceKeyConfigured
+    ? (deviceKeyReady
+      ? i18n.tr('Device key is on for this device. Scheduled encrypted backups run after restart without re-entering a passphrase.')
+      : i18n.tr('Device key is configured but locked on this device. Recover it with your one-time recovery code.'))
+    : i18n.tr('Device key is off. Scheduled encrypted backups need the session passphrase after restart.');
 
   container.innerHTML = `
     <div class="container py-3">
@@ -224,7 +231,31 @@ export async function render(container) {
             <button class="btn btn-outline-primary btn-sm" id="cloud-pass-save" type="button">Use for this session</button>
             <button class="btn btn-outline-secondary btn-sm" id="cloud-pass-forget" type="button">Forget passphrase</button>
           </div>
-          <div class="alert alert-warning py-2 small mb-2">The passphrase is kept only in this tab session; it is never written to settings. After the app is closed, scheduled encrypted backups pause until you re-enter it. If you lose this passphrase, encrypted backups cannot be recovered.</div>
+          <div class="alert alert-warning py-2 small mb-2">${deviceKeyReady ? i18n.tr('The passphrase is kept only in this tab session; it is never written to settings. Scheduled encrypted backups use the device key, so they keep running after restart.') : i18n.tr('The passphrase is kept only in this tab session; it is never written to settings. After the app is closed, scheduled encrypted backups pause until you re-enter it. If you lose this passphrase, encrypted backups cannot be recovered.')}</div>
+          <div class="border rounded p-2 mb-2">
+            <div class="d-flex align-items-center justify-content-between mb-1">
+              <strong class="small">Device key</strong>
+              <span class="badge ${deviceKeyReady ? 'bg-success' : deviceKeyConfigured ? 'bg-warning text-dark' : 'bg-secondary'}">${deviceKeyReady ? i18n.tr('On') : deviceKeyConfigured ? i18n.tr('Locked') : i18n.tr('Off')}</span>
+            </div>
+            <div class="small mb-1" id="device-key-status">${deviceKeyStatus}</div>
+            <div class="small text-muted mb-2">${i18n.tr('The device key is derived from a secret stored in this browser on this device, not from settings. It lets scheduled encrypted backups run after restart. It protects backups if the Google account is exposed, but not if this device is compromised. Backups encrypted with a typed passphrase still need that passphrase.')}</div>
+            ${deviceKeyConfigured ? `
+              <div class="d-flex gap-2 mb-2">
+                <button class="btn btn-outline-primary btn-sm" id="device-key-new-recovery" type="button" ${deviceKeyReady ? '' : 'disabled'}>${i18n.tr('New recovery code')}</button>
+                <button class="btn btn-outline-danger btn-sm" id="device-key-disable" type="button">${i18n.tr('Disable')}</button>
+              </div>` : `
+              <button class="btn btn-outline-primary btn-sm mb-2" id="device-key-enable" type="button">${i18n.tr('Enable device key')}</button>`}
+            <div class="input-group input-group-sm mb-1">
+              <input type="password" class="form-control" id="device-recovery-input" placeholder="${i18n.tr('One-time recovery code')}" autocomplete="off">
+              <button class="btn btn-outline-secondary" id="device-key-recover" type="button">${i18n.tr('Recover')}</button>
+            </div>
+            <div class="small text-muted mb-2">${i18n.tr('If this device has no device key, select an encrypted cloud backup above first.')}</div>
+            <div class="alert alert-info py-2 small mb-0 d-none" id="device-recovery-box">
+              <div>${i18n.tr('Store this one-time recovery code somewhere safe. It is shown only once and is not saved in settings.')}</div>
+              <code id="device-recovery-code" class="d-block my-1"></code>
+              <button class="btn btn-outline-primary btn-sm" id="device-recovery-copy" type="button">${i18n.tr('Copy code')}</button>
+            </div>
+          </div>
           <div class="input-group input-group-sm mb-2">
             <span class="input-group-text">Keep</span>
             <input type="number" min="1" max="30" class="form-control" id="cloud-retention" value="${escapeAttr(String(settings.cloudBackupRetention || 5))}">
@@ -815,14 +846,65 @@ export async function render(container) {
     if (cloudPass) cloudPass.value = '';
     updatePassStatus();
   });
-  const resolveCloudPass = () => {
+  const deviceEnable = container.querySelector('#device-key-enable');
+  if (deviceEnable) deviceEnable.addEventListener('click', async () => {
+    const ok = await confirmModal(i18n.tr('Enable a device-derived key? Scheduled encrypted backups will run without re-entering a passphrase on this device. A one-time recovery code will be shown once.'));
+    if (!ok) return;
+    try {
+      const r = await cloudBackup.enableDeviceKey();
+      await render(container);
+      showDeviceRecoveryCode(container, r.code);
+    } catch (e) { alert(i18n.tr('Failed:') + ' ' + (e && e.message ? e.message : e)); }
+  });
+  const deviceNewRecovery = container.querySelector('#device-key-new-recovery');
+  if (deviceNewRecovery) deviceNewRecovery.addEventListener('click', async () => {
+    const ok = await confirmModal(i18n.tr('Generate a new recovery code? The previous code may still open older backups that contain it.'));
+    if (!ok) return;
+    try {
+      const r = await cloudBackup.newRecoveryCode();
+      await render(container);
+      showDeviceRecoveryCode(container, r.code);
+    } catch (e) { alert(i18n.tr('Failed:') + ' ' + (e && e.message ? e.message : e)); }
+  });
+  const deviceDisable = container.querySelector('#device-key-disable');
+  if (deviceDisable) deviceDisable.addEventListener('click', async () => {
+    const ok = await confirmModal(i18n.tr('Disable the device key? Scheduled encrypted backups will pause after restart until you enter a passphrase or recover the key. Keep your recovery code.'));
+    if (!ok) return;
+    try {
+      await cloudBackup.disableDeviceKey();
+      await render(container);
+    } catch (e) { alert(i18n.tr('Failed:') + ' ' + (e && e.message ? e.message : e)); }
+  });
+  const deviceRecover = container.querySelector('#device-key-recover');
+  if (deviceRecover) deviceRecover.addEventListener('click', async () => {
+    const input = container.querySelector('#device-recovery-input');
+    const code = input ? input.value.trim() : '';
+    if (!code) { alert(i18n.tr('Enter a recovery code first.')); return; }
+    const sel = container.querySelector('#cloud-backup-list');
+    const fileId = sel ? sel.value : '';
+    if (!deviceKeyConfigured && !fileId) {
+      alert(i18n.tr('Select an encrypted cloud backup that contains the recovery data.'));
+      return;
+    }
+    if (deviceKeyConfigured) {
+      const ok = await confirmModal(i18n.tr('Replace the device key on this device with the key recovered from this code?'));
+      if (!ok) return;
+    }
+    try {
+      await cloudBackup.recoverDeviceKey(code, fileId || undefined);
+      await render(container);
+      const st = container.querySelector('#cloud-op-status');
+      if (st) st.textContent = i18n.tr('Device key recovered.');
+    } catch (e) { alert(i18n.tr('Failed:') + ' ' + (e && e.message ? e.message : e)); }
+  });
+  const resolveCloudPass = async () => {
     const typed = cloudPass ? cloudPass.value.trim() : '';
     if (typed) {
       cloudBackup.setSessionPassphrase(typed);
       if (cloudPass) cloudPass.value = '';
       updatePassStatus();
     }
-    return container.querySelector('#backup-pass').value.trim() || cloudBackup.getSessionPassphrase();
+    return container.querySelector('#backup-pass').value.trim() || cloudBackup.getSessionPassphrase() || await cloudBackup.getDeviceKey();
   };
   const cloudRet = container.querySelector('#cloud-retention');
   if (cloudRet) cloudRet.addEventListener('change', async () => {
@@ -837,7 +919,7 @@ export async function render(container) {
     if (!id) { alert(i18n.tr('Select a backup.')); return; }
     try {
       if (st) st.textContent = i18n.tr('Verifying…');
-      const pass = resolveCloudPass();
+      const pass = await resolveCloudPass();
       const r = await cloudBackup.verifyBackup(id, pass || undefined);
       if (st) st.textContent = r.ok ? (i18n.tr('Verified:') + ' ' + r.donations + ' ' + i18n.tr('donations.')) : (i18n.tr('FAILED:') + ' ' + r.error);
     } catch (e) {
@@ -851,9 +933,11 @@ export async function render(container) {
       if (st) st.textContent = i18n.tr('Backing up…');
       const data = await exportBackup();
       const enc = container.querySelector('#cloud-encrypt').checked;
-      const pass = resolveCloudPass();
+      const pass = await resolveCloudPass();
       if (enc && !pass) { alert(i18n.tr('Enter a passphrase to encrypt.')); return; }
-      const file = await cloudBackup.uploadBackup(data, enc ? pass : undefined, { retention: parseInt(container.querySelector('#cloud-retention').value, 10) || 5 });
+      const deviceKey = enc && pass ? await cloudBackup.getDeviceKey() : '';
+      const keyEnvelope = (enc && deviceKey && pass === deviceKey) ? await cloudBackup.getDeviceKeyEnvelope() : null;
+      const file = await cloudBackup.uploadBackup(data, enc ? pass : undefined, { retention: parseInt(container.querySelector('#cloud-retention').value, 10) || 5, keyEnvelope });
       if (enc) {
         const check = await cloudBackup.verifyBackup(file.id, pass);
         if (!check.ok) throw new Error(check.error) ;
@@ -884,7 +968,7 @@ export async function render(container) {
     const st = container.querySelector('#cloud-op-status');
     try {
       if (st) st.textContent = i18n.tr('Restoring…');
-      const pass = resolveCloudPass();
+      const pass = await resolveCloudPass();
       const obj = await cloudBackup.downloadBackup(id, pass || undefined);
       const v = validateBackup(obj);
       if (!v.ok) { alert(i18n.tr('Invalid backup:') + ' ' + v.error); if (st) st.textContent = ''; return; }
@@ -903,7 +987,7 @@ export async function render(container) {
     const st = container.querySelector('#cloud-op-status');
     try {
       if (st) st.textContent = i18n.tr('Restoring…');
-      const pass = resolveCloudPass();
+      const pass = await resolveCloudPass();
       const obj = await cloudBackup.downloadBackup(id, pass || undefined);
       const v = validateBackup(obj);
       if (!v.ok) { alert(i18n.tr('Invalid backup:') + ' ' + v.error); if (st) st.textContent = ''; return; }
@@ -951,6 +1035,31 @@ function setupInstall(container) {
     status.textContent = i18n.tr('Install available.');
     btn.style.display = '';
   }, { once: true });
+}
+
+function showDeviceRecoveryCode(container, code) {
+  const box = container.querySelector('#device-recovery-box');
+  const el = container.querySelector('#device-recovery-code');
+  const copy = container.querySelector('#device-recovery-copy');
+  if (!box || !el) return;
+  el.textContent = code;
+  box.classList.remove('d-none');
+  if (copy) {
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(code);
+        copy.textContent = i18n.tr('Copied.');
+      } catch (e) {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        copy.textContent = i18n.tr('Select and copy the code.');
+      }
+    };
+  }
+  box.scrollIntoView({ block: 'nearest' });
 }
 
 function confirmModal(message) {
