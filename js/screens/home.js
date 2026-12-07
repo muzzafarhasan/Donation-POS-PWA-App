@@ -45,7 +45,10 @@ export async function render(container) {
         <div class="col-12">
           <h2 class="h6 text-muted mb-2">Campaigns</h2>
           ${campaigns.map((c) => {
-            const raised = donations.filter((d) => d.campaignId === c.id).reduce((s, d) => s + d.amount, 0);
+            const raised = donations.reduce((s, d) => {
+              const allocs = Array.isArray(d.allocations) && d.allocations.length ? d.allocations : (d.campaignId ? [{ campaignId: d.campaignId, amount: d.amount }] : []);
+              return s + allocs.filter((a) => a.campaignId === c.id).reduce((x, a) => x + (a.amount || 0), 0);
+            }, 0);
             const pct = c.target ? Math.min(100, Math.round(raised / c.target * 100)) : 0;
             return `<div class="card mb-2"><div class="card-body">
               <div class="d-flex justify-content-between"><span class="fw-semibold">${escapeHtml(c.name)}</span><span class="small text-muted">${formatMoney(raised)}${c.target ? ' / ' + formatMoney(c.target) : ''}</span></div>

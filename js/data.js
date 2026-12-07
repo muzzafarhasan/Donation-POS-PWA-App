@@ -87,6 +87,7 @@ export async function getDonations() {
       note: typeof d.note === 'string' ? d.note : '',
       createdAt: d.createdAt,
       campaignId: typeof d.campaignId === 'string' ? d.campaignId : '',
+      allocations: Array.isArray(d.allocations) ? d.allocations.map((a) => ({ campaignId: String(a && a.campaignId || ''), amount: Number.isInteger(a && a.amount) ? a.amount : (Math.round((parseFloat((a && a.amount) || 0) || 0) * 100) || 0) })).filter((a) => a.campaignId && a.amount > 0) : [],
       branch: typeof d.branch === 'string' ? d.branch : 'Main',
       photo: typeof d.photo === 'string' ? d.photo : '',
       pledgeId: typeof d.pledgeId === 'string' ? d.pledgeId : '',

@@ -94,6 +94,10 @@ async function viewReceipt(d) {
               <tr><th>Receipt #</th><td>${escapeHtml(d.id)}</td></tr>
               <tr><th>Verify code</th><td><code>${escapeHtml(code)}</code> <button class="btn btn-sm btn-outline-secondary ms-1" id="copy-code">Copy</button> <a class="ms-1 small" href="#/verify?code=${escapeAttr(code)}">Verify</a></td></tr>
             </table>
+            <div class="text-center mt-2">
+              <div id="qr-box" style="display:inline-block;border:1px solid #ddd;border-radius:8px;padding:4px;"></div>
+              <div class="small text-muted mt-1">Scan to verify receipt</div>
+            </div>
             ${d.photo ? `<div class="mt-2 text-center"><img src="${escapeAttr(d.photo)}" alt="slip" style="max-width:100%;border-radius:8px;"></div>` : ''}
           </div>
           <div class="modal-footer">
@@ -125,6 +129,26 @@ async function viewReceipt(d) {
       navigator.clipboard && navigator.clipboard.writeText(code);
       cb.textContent = 'Copied';
     });
+    // QR code for verification link
+    (async () => {
+      const box = document.getElementById('qr-box');
+      if (!box) return;
+      const url = location.origin + location.pathname + '#/verify?code=' + code;
+      if (!window.QRCode) {
+        try {
+          await new Promise((res, rej) => {
+            const s = document.createElement('script');
+            s.src = 'https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js';
+            s.onload = res; s.onerror = rej;
+            document.head.appendChild(s);
+          });
+        } catch (e) { console.error('QR lib load failed', e); return; }
+      }
+      try {
+        box.innerHTML = '';
+        if (window.QRCode) new window.QRCode(box, { text: url, width: 160, height: 160 });
+      } catch (e) { console.error('QR render failed', e); }
+    })();
   });
 }
 

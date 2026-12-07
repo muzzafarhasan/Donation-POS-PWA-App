@@ -1,4 +1,4 @@
-import { getSettings, saveDonation, newId, getCampaigns, detectAnomalies, getDonations, getBranches, adjustInventory } from '../data.js';
+import { getSettings, saveDonation, newId, getCampaigns, detectAnomalies, getDonations, getBranches, adjustInventory, normalizeAllocations } from '../data.js';
 import { formatMoney, paiseFromBuffer, paiseToBuffer, isValidAmount } from '../format.js';
 
 export const title = 'New donation';
@@ -56,6 +56,14 @@ export async function render(container) {
         <div class="mb-3" id="campaign-wrap">
           <label for="campaign" class="form-label">Campaign (optional)</label>
           <select class="form-select" id="campaign"><option value="">— None —</option></select>
+          <div class="form-check mt-2">
+            <input class="form-check-input" type="checkbox" id="split-campaigns">
+            <label class="form-check-label small" for="split-campaigns">Split across multiple campaigns</label>
+          </div>
+          <div id="alloc-wrap" style="display:none;" class="mt-2">
+            <div id="alloc-rows"></div>
+            <div class="small text-muted mt-1">Allocated: <span id="alloc-sum">Rs 0.00</span> / <span id="alloc-total">Rs 0.00</span></div>
+          </div>
         </div>
         <div class="mb-3">
                      <label for="photo" class="form-label">Photo of receipt/slip (optional)</label>
@@ -92,6 +100,55 @@ export async function render(container) {
   if (campSel) {
     campSel.innerHTML = '<option value="">— None —</option>' + campaigns.map((c) => `<option value="${escapeAttr(c.id)}">${escapeHtml(c.name)}</option>`).join('');
   }
+  const allocRows = container.querySelector('#alloc-rows');
+  const allocWrap = container.querySelector('#alloc-wrap');
+  const splitCb = container.querySelector('#split-campaigns');
+  const renderAllocRows = () => {
+    if (!allocRows) return;
+    allocRows.innerHTML = campaigns.map((c) => `
+      <div class="d-flex align-items-center gap-2 mb-1">
+        <input type="checkbox" class="form-check-input alloc-check" data-id="${escapeAttr(c.id)}" id="alloc-${escapeAttr(c.id)}">
+        <label class="form-check-label small flex-grow-1" for="alloc-${escapeAttr(c.id)}">${escapeHtml(c.name)}</label>
+        <input type="text" inputmode="decimal" class="form-control form-control-sm alloc-amt" data-id="${escapeAttr(c.id)}" style="width:120px;" placeholder="0.00" disabled>
+      </div>`).join('') || '<div class="text-muted small">No campaigns.</div>';
+    allocRows.querySelectorAll('.alloc-check').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        const amt = allocRows.querySelector(`.alloc-amt[data-id="${cb.dataset.id}"]`);
+        if (amt) amt.disabled = !cb.checked;
+        updateAllocSum();
+      });
+    });
+    allocRows.querySelectorAll('.alloc-amt').forEach((inp) => {
+      inp.addEventListener('input', updateAllocSum);
+    });
+  };
+  const updateAllocSum = () => {
+    const sumEl = container.querySelector('#alloc-sum');
+    const totalEl = container.querySelector('#alloc-total');
+    let sum = 0;
+    allocRows.querySelectorAll('.alloc-amt').forEach((inp) => {
+      const cb = allocRows.querySelector(`.alloc-check[data-id="${inp.dataset.id}"]`);
+      if (cb && cb.checked) {
+        const p = paiseFromBuffer(inp.value);
+        if (Number.isInteger(p)) sum += p;
+      }
+    });
+    if (sumEl) sumEl.textContent = formatMoney ? formatMoney(sum) : ('Rs ' + (sum/100).toFixed(2));
+    const paise = paiseFromBuffer(buffer);
+    if (totalEl) totalEl.textContent = (Number.isInteger(paise) ? formatMoney(paise) : 'Rs 0.00');
+  };
+  renderAllocRows();
+  if (splitCb) {
+    splitCb.addEventListener('change', () => {
+      if (allocWrap) allocWrap.style.display = splitCb.checked ? '' : 'none';
+      const campWrap = container.querySelector('#campaign');
+      if (campWrap) campWrap.disabled = !!splitCb.checked;
+      updateAllocSum();
+    });
+  }
+  // update total display when amount changes
+  const amountInput2 = container.querySelector('#amount');
+  if (amountInput2) amountInput2.addEventListener('input', () => { buffer = amountInput2.value; updateAllocSum(); });
   const branches = await getBranches();
   const branchSel = container.querySelector('#branch');
   if (branchSel) {
@@ -171,7 +228,25 @@ export async function render(container) {
     const purpose = container.querySelector('#purpose').value;
     const mode = container.querySelector('input[name="mode"]:checked').value;
     const note = container.querySelector('#note').value.trim();
-    const campaignId = container.querySelector('#campaign') ? container.querySelector('#campaign').value : '';
+    const splitCb2 = container.querySelector('#split-campaigns');
+    let campaignId = '';
+    let allocations = [];
+    if (splitCb2 && splitCb2.checked) {
+      const rows = container.querySelectorAll('#alloc-rows .alloc-amt');
+      const allocs = [];
+      rows.forEach((inp) => {
+        const cb = container.querySelector(`#alloc-rows .alloc-check[data-id="${inp.dataset.id}"]`);
+        if (cb && cb.checked) {
+          const p = paiseFromBuffer(inp.value);
+          if (Number.isInteger(p) && p > 0) allocs.push({ campaignId: inp.dataset.id, amount: p });
+        }
+      });
+      allocations = normalizeAllocations(allocs, paise);
+      campaignId = allocations.length ? allocations[0].campaignId : '';
+    } else {
+      campaignId = container.querySelector('#campaign') ? container.querySelector('#campaign').value : '';
+      if (campaignId) allocations = [{ campaignId, amount: paise }];
+    }
     // photo
     let photo = '';
     const fileInput = container.querySelector('#photo');
@@ -184,6 +259,10 @@ export async function render(container) {
     const now = Date.now();
     const dup = recent.find((x) => (now - Date.parse(x.createdAt)) < tenMin);
     if (dup && !confirm('A similar donation was recorded recently. Save anyway?')) return;
+    if (splitCb2 && splitCb2.checked) {
+      const allocSum = allocations.reduce((s, a) => s + (a.amount || 0), 0);
+      if (allocSum !== paise && !confirm('Allocated total does not match donation amount. Save anyway?')) return;
+    }
     const donation = {
       id: newId(),
       amount: paise,
@@ -192,6 +271,7 @@ export async function render(container) {
       mode,
       note,
       campaignId,
+      allocations,
       branch: container.querySelector('#branch') ? container.querySelector('#branch').value : 'Main',
       photo,
       createdAt: new Date().toISOString(),

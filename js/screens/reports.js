@@ -14,7 +14,12 @@ export async function render(container) {
     const date = (d.createdAt || '').slice(0, 10);
     if (from && date < from) return false;
     if (to && date > to) return false;
-    if (campFilter && d.campaignId !== campFilter) return false;
+    if (campFilter) {
+      const touches = (Array.isArray(d.allocations) && d.allocations.length)
+        ? d.allocations.some((a) => a.campaignId === campFilter)
+        : (d.campaignId === campFilter);
+      if (!touches) return false;
+    }
     return true;
   });
   const grand = filtered.reduce((s, d) => s + d.amount, 0);
@@ -46,9 +51,19 @@ export async function render(container) {
   // by campaign
   const byCamp = {};
   for (const d of filtered) {
-    const c = campaigns.find((x) => x.id === d.campaignId);
-    const k = c ? c.name : (d.campaignId || 'None');
-    byCamp[k] = (byCamp[k] || 0) + d.amount;
+    const allocs = (Array.isArray(d.allocations) && d.allocations.length)
+      ? d.allocations
+      : (d.campaignId ? [{ campaignId: d.campaignId, amount: d.amount }] : []);
+    if (!allocs.length) {
+      const k = 'None';
+      byCamp[k] = (byCamp[k] || 0) + d.amount;
+    } else {
+      for (const a of allocs) {
+        const c = campaigns.find((x) => x.id === a.campaignId);
+        const k = c ? c.name : (a.campaignId || 'None');
+        byCamp[k] = (byCamp[k] || 0) + (a.amount || 0);
+      }
+    }
   }
 
   const renderTable = (title, obj) => `
