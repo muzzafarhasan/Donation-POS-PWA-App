@@ -1,8 +1,9 @@
 import { onDataChange } from './data.js';
+import * as i18n from './i18n.js';
 import { getSettings, updateSettings, hashPin } from './data.js';
 import * as format from './format.js';
 
-export const VERSION = '1.0.29';
+export const VERSION = '1.0.30';
 
 const routes = new Map();
 let currentCleanup = null;
@@ -86,6 +87,8 @@ async function renderCurrent() {
       const c = screen.mount(container);
       if (typeof c === 'function') currentCleanup = c;
     }
+    try { i18n.applyTranslations(container); } catch (e) {}
+    try { i18n.applyTranslations(document.getElementById('app-nav')); } catch (e) {}
   } catch (e) {
     console.error(e);
     container.innerHTML = '<div class="alert alert-danger m-3">Failed to load screen.</div>';
@@ -207,6 +210,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   await applyStoredTheme();
   try {
     const s = await getSettings();
+    i18n.setLocale(s.lang || 'en');
     document.documentElement.dir = s.lang === 'ur' ? 'rtl' : 'ltr';
     document.documentElement.lang = s.lang === 'ur' ? 'ur' : 'en';
   } catch (e) {}

@@ -2,6 +2,7 @@ import { getDonations, getSettings, exportBackup, validateBackup, applyBackup, c
 import { formatMoney } from '../format.js';
 import { isBackupStale } from '../data.js';
 import * as cloudBackup from '../cloudBackup.js';
+import * as i18n from '../i18n.js';
 
 export const title = 'Settings';
 
@@ -27,15 +28,14 @@ export async function render(container) {
         </div>
       </div>
 
-      <!-- Language (experimental) -->
+      <!-- Language -->
       <div class="card mb-3">
         <div class="card-body">
-          <h2 class="h6 mb-3">Language <span class="badge bg-secondary">Experimental</span></h2>
+          <h2 class="h6 mb-3">Language</h2>
           <select class="form-select form-select-sm" id="lang-select">
             <option value="en" ${settings.lang === 'en' ? 'selected' : ''}>English</option>
             <option value="ur" ${settings.lang === 'ur' ? 'selected' : ''}>Urdu (اردو)</option>
           </select>
-          <div class="small text-muted mt-2">Experimental: only layout direction (RTL) changes; full Urdu translation is not yet implemented.</div>
         </div>
       </div>
 
@@ -339,9 +339,10 @@ export async function render(container) {
 
   container.querySelector('#lang-select').addEventListener('change', async (e) => {
     await updateSettings({ lang: e.target.value });
+    i18n.setLocale(e.target.value);
     document.documentElement.dir = e.target.value === 'ur' ? 'rtl' : 'ltr';
     document.documentElement.lang = e.target.value === 'ur' ? 'ur' : 'en';
-    alert('Language saved. Note: full Urdu translation is not yet implemented (experimental).');
+    await render(container);
   });
   const s0 = await getSettings();
   document.documentElement.dir = s0.lang === 'ur' ? 'rtl' : 'ltr';
