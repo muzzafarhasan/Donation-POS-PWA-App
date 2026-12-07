@@ -6,7 +6,21 @@ import { getSettings, updateSettings, exportBackup, encryptBackup, decryptBackup
 import * as i18n from './i18n.js';
 
 const TOKEN_KEY = 'dp_gdrive_token';
+const PASS_KEY = 'dp_cloud_pass_session';
 const GIS_SRC = 'https://accounts.google.com/gsi/client';
+
+export function setSessionPassphrase(pass) {
+  try {
+    if (pass) sessionStorage.setItem(PASS_KEY, pass);
+    else sessionStorage.removeItem(PASS_KEY);
+  } catch (e) {}
+}
+
+export function getSessionPassphrase() {
+  try { return sessionStorage.getItem(PASS_KEY) || ''; } catch (e) { return ''; }
+}
+
+export function clearSessionPassphrase() { setSessionPassphrase(''); }
 
 function loadScript(src) {
   return new Promise((resolve, reject) => {
@@ -175,8 +189,13 @@ export async function autoBackupIfNeeded() {
   if (!stale) return false;
   try {
     const data = await exportBackup();
-    const pass = s.cloudEncrypt ? (s.cloudBackupPassphrase || '') : '';
-    if (s.cloudEncrypt && !pass) throw new Error(i18n.tr('Cloud encryption is enabled but no passphrase is set'));
+    const pass = s.cloudEncrypt ? getSessionPassphrase() : '';
+    if (s.cloudEncrypt && !pass) {
+      // Session-only passphrase is intentionally not persisted; skip until the
+      // user re-enters it in this browser session.
+      try { await audit('cloud.backup.skipped', { reason: 'no session passphrase' }); } catch (e) {}
+      return false;
+    }
     const file = await uploadBackup(data, pass || undefined, { retention: s.cloudBackupRetention || 5 });
     if (s.cloudEncrypt) {
       const check = await verifyBackup(file.id, pass);

@@ -218,7 +218,13 @@ export async function render(container) {
             <input class="form-check-input" type="checkbox" id="cloud-encrypt" ${settings.cloudEncrypt ? 'checked' : ''}>
             <label class="form-check-label small" for="cloud-encrypt">Encrypt scheduled cloud backups</label>
           </div>
-          <input type="password" class="form-control form-control-sm mb-2" id="cloud-pass" value="${escapeAttr(settings.cloudBackupPassphrase || '')}" placeholder="Cloud backup passphrase" autocomplete="off">
+          <div class="small mb-1" id="cloud-pass-status">${cloudBackup.getSessionPassphrase() ? 'Session passphrase is set for this tab.' : 'No session passphrase set.'}</div>
+          <input type="password" class="form-control form-control-sm mb-2" id="cloud-pass" placeholder="Session passphrase (not stored)" autocomplete="off">
+          <div class="d-flex gap-2 mb-2">
+            <button class="btn btn-outline-primary btn-sm" id="cloud-pass-save" type="button">Use for this session</button>
+            <button class="btn btn-outline-secondary btn-sm" id="cloud-pass-forget" type="button">Forget passphrase</button>
+          </div>
+          <div class="alert alert-warning py-2 small mb-2">The passphrase is kept only in this tab session; it is never written to settings. After the app is closed, scheduled encrypted backups pause until you re-enter it. If you lose this passphrase, encrypted backups cannot be recovered.</div>
           <div class="input-group input-group-sm mb-2">
             <span class="input-group-text">Keep</span>
             <input type="number" min="1" max="30" class="form-control" id="cloud-retention" value="${escapeAttr(String(settings.cloudBackupRetention || 5))}">
@@ -791,7 +797,33 @@ export async function render(container) {
   const cloudEnc = container.querySelector('#cloud-encrypt');
   if (cloudEnc) cloudEnc.addEventListener('change', async () => { await updateSettings({ cloudEncrypt: cloudEnc.checked }); });
   const cloudPass = container.querySelector('#cloud-pass');
-  if (cloudPass) cloudPass.addEventListener('change', async () => { await updateSettings({ cloudBackupPassphrase: cloudPass.value }); });
+  const cloudPassStatus = container.querySelector('#cloud-pass-status');
+  const updatePassStatus = () => {
+    if (cloudPassStatus) cloudPassStatus.textContent = cloudBackup.getSessionPassphrase() ? i18n.tr('Session passphrase is set for this tab.') : i18n.tr('No session passphrase set.');
+  };
+  const cloudPassSave = container.querySelector('#cloud-pass-save');
+  if (cloudPassSave) cloudPassSave.addEventListener('click', () => {
+    const v = cloudPass ? cloudPass.value : '';
+    if (!v) { alert(i18n.tr('Enter a passphrase first.')); return; }
+    cloudBackup.setSessionPassphrase(v);
+    if (cloudPass) cloudPass.value = '';
+    updatePassStatus();
+  });
+  const cloudPassForget = container.querySelector('#cloud-pass-forget');
+  if (cloudPassForget) cloudPassForget.addEventListener('click', () => {
+    cloudBackup.clearSessionPassphrase();
+    if (cloudPass) cloudPass.value = '';
+    updatePassStatus();
+  });
+  const resolveCloudPass = () => {
+    const typed = cloudPass ? cloudPass.value.trim() : '';
+    if (typed) {
+      cloudBackup.setSessionPassphrase(typed);
+      if (cloudPass) cloudPass.value = '';
+      updatePassStatus();
+    }
+    return container.querySelector('#backup-pass').value.trim() || cloudBackup.getSessionPassphrase();
+  };
   const cloudRet = container.querySelector('#cloud-retention');
   if (cloudRet) cloudRet.addEventListener('change', async () => {
     const v = parseInt(cloudRet.value, 10);
@@ -805,7 +837,7 @@ export async function render(container) {
     if (!id) { alert(i18n.tr('Select a backup.')); return; }
     try {
       if (st) st.textContent = i18n.tr('Verifying…');
-      const pass = container.querySelector('#backup-pass').value.trim() || container.querySelector('#cloud-pass').value.trim();
+      const pass = resolveCloudPass();
       const r = await cloudBackup.verifyBackup(id, pass || undefined);
       if (st) st.textContent = r.ok ? (i18n.tr('Verified:') + ' ' + r.donations + ' ' + i18n.tr('donations.')) : (i18n.tr('FAILED:') + ' ' + r.error);
     } catch (e) {
@@ -819,7 +851,7 @@ export async function render(container) {
       if (st) st.textContent = i18n.tr('Backing up…');
       const data = await exportBackup();
       const enc = container.querySelector('#cloud-encrypt').checked;
-      const pass = container.querySelector('#backup-pass').value.trim() || container.querySelector('#cloud-pass').value.trim();
+      const pass = resolveCloudPass();
       if (enc && !pass) { alert(i18n.tr('Enter a passphrase to encrypt.')); return; }
       const file = await cloudBackup.uploadBackup(data, enc ? pass : undefined, { retention: parseInt(container.querySelector('#cloud-retention').value, 10) || 5 });
       if (enc) {
@@ -852,7 +884,7 @@ export async function render(container) {
     const st = container.querySelector('#cloud-op-status');
     try {
       if (st) st.textContent = i18n.tr('Restoring…');
-      const pass = container.querySelector('#backup-pass').value.trim() || container.querySelector('#cloud-pass').value.trim();
+      const pass = resolveCloudPass();
       const obj = await cloudBackup.downloadBackup(id, pass || undefined);
       const v = validateBackup(obj);
       if (!v.ok) { alert(i18n.tr('Invalid backup:') + ' ' + v.error); if (st) st.textContent = ''; return; }
@@ -871,7 +903,7 @@ export async function render(container) {
     const st = container.querySelector('#cloud-op-status');
     try {
       if (st) st.textContent = i18n.tr('Restoring…');
-      const pass = container.querySelector('#backup-pass').value.trim();
+      const pass = resolveCloudPass();
       const obj = await cloudBackup.downloadBackup(id, pass || undefined);
       const v = validateBackup(obj);
       if (!v.ok) { alert(i18n.tr('Invalid backup:') + ' ' + v.error); if (st) st.textContent = ''; return; }

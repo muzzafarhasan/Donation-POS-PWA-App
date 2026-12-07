@@ -1,4 +1,4 @@
-const VERSION = '1.1.7';
+const VERSION = '1.1.8';
 const CACHE_NAME = 'donation-pos-' + VERSION;
 const SHELL_ASSETS = [
   './',

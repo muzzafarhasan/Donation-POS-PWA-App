@@ -279,6 +279,14 @@ export async function clearAll() {
 export async function getSettings() {
   const raw = await safeGet(settingsStore, 'settings', null);
   const base = raw && typeof raw === 'object' ? raw : {};
+  // Migrate any legacy plaintext cloud passphrase into this tab session and
+  // remove it from persisted settings.
+  if (typeof base.cloudBackupPassphrase === 'string' && base.cloudBackupPassphrase) {
+    try { sessionStorage.setItem('dp_cloud_pass_session', base.cloudBackupPassphrase); } catch (e) {}
+    const cleaned = { ...base };
+    delete cleaned.cloudBackupPassphrase;
+    try { await settingsStore.setItem('settings', cleaned); } catch (e) {}
+  }
   const s = {
     theme: base.theme === 'light' || base.theme === 'dark' ? base.theme : null,
     purposes: Array.isArray(base.purposes) && base.purposes.length ? base.purposes : DEFAULT_PURPOSES.slice(),
@@ -300,7 +308,6 @@ export async function getSettings() {
     gdriveClientId: typeof base.gdriveClientId === 'string' ? base.gdriveClientId : '',
     cloudAutoBackup: base.cloudAutoBackup !== false,
     cloudEncrypt: !!base.cloudEncrypt,
-    cloudBackupPassphrase: typeof base.cloudBackupPassphrase === 'string' ? base.cloudBackupPassphrase : '',
     cloudBackupRetention: Number.isInteger(base.cloudBackupRetention) ? base.cloudBackupRetention : 5,
     autoLockMinutes: Number.isInteger(base.autoLockMinutes) ? base.autoLockMinutes : 5,
     bioRecoveryHash: typeof base.bioRecoveryHash === 'string' ? base.bioRecoveryHash : '',
