@@ -1,0 +1,120 @@
+import { getDonations, getSettings, updateSettings, saveClose, getCloses, getRoles, verifyRolePin, DENOMS, denomTotal } from '../data.js';
+import { formatMoney, paiseFromBuffer, paiseToBuffer } from '../format.js';
+
+export const title = 'Till';
+
+let countedBuffer = '';
+
+export async function render(container) {
+  const donations = await getDonations();
+  const settings = await getSettings();
+  const today = new Date().toISOString().slice(0, 10);
+  const todayDonations = donations.filter((d) => (d.createdAt || '').slice(0, 10) === today);
+  const byMode = { cash: 0, easypaisa: 0, cheque: 0 };
+  for (const d of todayDonations) {
+    if (byMode[d.mode] != null) byMode[d.mode] += d.amount;
+    else byMode[d.mode] = (byMode[d.mode] || 0) + d.amount;
+  }
+  const expectedCash = (settings.openingFloat || 0) + (byMode.cash || 0);
+  const counted = paiseFromBuffer(countedBuffer) || 0;
+  const diff = counted - expectedCash;
+
+  container.innerHTML = `
+    <div class="container py-3">
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6">Opening float</h2>
+          <div class="input-group">
+                         <span class="input-group-text">Rs</span>
+            <input type="text" inputmode="decimal" class="form-control" id="float" value="${escapeAttr(paiseToBuffer(settings.openingFloat || 0))}">
+            <button class="btn btn-outline-primary" id="save-float" type="button">Save</button>
+          </div>
+        </div>
+      </div>
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6">Totals today (${today})</h2>
+          <ul class="list-group list-group-flush">
+            <li class="list-group-item d-flex justify-content-between"><span>Cash</span><span class="fw-bold">${formatMoney(byMode.cash)}</span></li>
+                         <li class="list-group-item d-flex justify-content-between"><span>EasyPaisa</span><span class="fw-bold">${formatMoney(byMode.easypaisa)}</span></li>
+            <li class="list-group-item d-flex justify-content-between"><span>Cheque</span><span class="fw-bold">${formatMoney(byMode.cheque)}</span></li>
+            <li class="list-group-item d-flex justify-content-between"><span>Total</span><span class="fw-bold">${formatMoney(todayDonations.reduce((s,d)=>s+d.amount,0))}</span></li>
+          </ul>
+        </div>
+      </div>
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6">Day close</h2>
+          <div class="mb-2">Expected cash: <strong>${formatMoney(expectedCash)}</strong></div>
+          <label for="counted" class="form-label">Counted cash</label>
+          <input type="text" inputmode="decimal" class="form-control" id="counted" value="${escapeAttr(countedBuffer)}">
+          <div class="mt-2">Difference: <strong id="diff" class="${diff===0?'text-success':(diff>0?'text-primary':'text-danger')}">${formatMoney(diff)}</strong></div>
+          <h6 class="mt-3">Denomination count</h6>
+          <div class="row g-1">
+            ${DENOMS.map((d) => `<div class="col-4"><div class="input-group input-group-sm"><span class="input-group-text">${d >= 100 ? (d/100).toFixed(0) : (d/100).toFixed(2)}</span><input type="number" min="0" class="form-control denom" data-denom="${d}" value="0"></div></div>`).join('')}
+          </div>
+          <div class="mt-2 small">Denom total: <strong id="denom-total">${formatMoney(0)}</strong></div>
+          <button class="btn btn-outline-primary mt-3" id="close-day" type="button">Close day (requires 2nd approval)</button>
+        </div>
+      </div>
+    </div>`;
+  container.querySelector('#save-float').addEventListener('click', async () => {
+    const val = paiseFromBuffer(container.querySelector('#float').value);
+    if (!Number.isInteger(val) || val < 0) return;
+    await updateSettings({ openingFloat: val });
+  });
+  const countedInput = container.querySelector('#counted');
+  countedInput.addEventListener('input', (e) => {
+    countedBuffer = e.target.value;
+    const counted = paiseFromBuffer(countedBuffer) || 0;
+    const diff = counted - expectedCash;
+    const diffEl = container.querySelector('#diff');
+    if (diffEl) diffEl.textContent = formatMoney(diff);
+  });
+  // denom total
+  const updateDenom = () => {
+    const counts = {};
+    container.querySelectorAll('.denom').forEach((inp) => { counts[inp.dataset.denom] = parseInt(inp.value, 10) || 0; });
+    const total = denomTotal(counts);
+    const el = container.querySelector('#denom-total');
+    if (el) el.textContent = formatMoney(total);
+    // sync counted buffer
+    countedBuffer = paiseToBuffer(total);
+    if (countedInput) countedInput.value = countedBuffer;
+  };
+  container.querySelectorAll('.denom').forEach((inp) => inp.addEventListener('input', updateDenom));
+  // close day
+  const closeBtn = container.querySelector('#close-day');
+  if (closeBtn) {
+    closeBtn.addEventListener('click', async () => {
+      const roles = await getRoles();
+      const approvers = roles.filter((r) => r.role === 'admin' || r.role === 'manager');
+      if (approvers.length === 0) { alert('No approver roles configured. Set up roles in Settings first.'); return; }
+      const name = prompt('Approver name:');
+      if (!name) return;
+      const pin = prompt('Approver PIN:');
+      if (!pin) return;
+      const ok = await verifyRolePin(name, pin);
+      if (!ok) { alert('Invalid approver PIN.'); return; }
+      const counted = paiseFromBuffer(countedBuffer) || 0;
+      const diff = counted - expectedCash;
+      await saveClose({
+        id: newId(),
+        date: today,
+        expectedCash,
+        countedCash: counted,
+        variance: diff,
+        approvedBy: name,
+        createdAt: new Date().toISOString(),
+      });
+      alert('Day closed. Variance: ' + formatMoney(diff));
+    });
+  }
+}
+
+function newId() { return (crypto && crypto.randomUUID) ? crypto.randomUUID() : 'c_' + Date.now(); }
+
+function rerender(container) { render(container); }
+
+function escapeHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function escapeAttr(s) { return String(s).replace(/"/g,'&quot;'); }

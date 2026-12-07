@@ -1,0 +1,594 @@
+import { getDonations, getSettings, exportBackup, validateBackup, applyBackup, clearAll, updateSettings, encryptBackup, decryptBackup, loadSampleData, getCampaigns, saveCampaign, deleteCampaign, getPledges, savePledge, deletePledge, collectPledge, getRoles, saveRole, deleteRole, verifyAudit, verifyDonations, importDonationsFromRows, parseCSV, reconcileSettlements, getShifts, startShift, endShift } from '../data.js';
+import { formatMoney } from '../format.js';
+import { isBackupStale } from '../data.js';
+
+export const title = 'Settings';
+
+export async function render(container) {
+  const donations = await getDonations();
+  const settings = await getSettings();
+  const dates = donations.map((d) => (d.createdAt || '').slice(0, 10)).filter(Boolean).sort();
+  const min = dates[0] || '—';
+  const max = dates[dates.length - 1] || '—';
+  const isDark = (settings.theme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark';
+  const stale = isBackupStale(settings);
+
+  container.innerHTML = `
+    <div class="container py-3">
+      <!-- Appearance card -->
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6 mb-3">Appearance</h2>
+          <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" id="theme-switch" ${isDark ? 'checked' : ''}>
+            <label class="form-check-label" for="theme-switch">Dark mode</label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Language (experimental) -->
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6 mb-3">Language <span class="badge bg-secondary">Experimental</span></h2>
+          <select class="form-select form-select-sm" id="lang-select">
+            <option value="en" ${settings.lang === 'en' ? 'selected' : ''}>English</option>
+            <option value="ur" ${settings.lang === 'ur' ? 'selected' : ''}>Urdu (اردو)</option>
+          </select>
+          <div class="small text-muted mt-2">Experimental: only layout direction (RTL) changes; full Urdu translation is not yet implemented.</div>
+        </div>
+      </div>
+
+      <!-- Integrity -->
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6 mb-2">Integrity (tamper-evident chain)</h2>
+          <div class="small text-muted mb-2" id="integrity-status">Not checked.</div>
+          <div class="d-flex gap-2">
+            <button class="btn btn-outline-primary btn-sm" id="verify-donations" type="button">Verify donations chain</button>
+            <button class="btn btn-outline-primary btn-sm" id="verify-audit2" type="button">Verify audit chain</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Reconciliation -->
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6 mb-2">Bank/EasyPaisa reconciliation</h2>
+          <input type="file" id="recon-file" accept=".csv,text/csv" class="form-control mb-2">
+          <button class="btn btn-outline-primary btn-sm" id="recon-run" type="button">Reconcile</button>
+          <div class="small mt-2" id="recon-status"></div>
+        </div>
+      </div>
+
+      <!-- Shifts -->
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6 mb-2">Shifts</h2>
+          <div id="shifts-list" class="mb-2 small"></div>
+          <div class="input-group mb-2">
+            <input type="text" class="form-control" id="shift-cashier" placeholder="Cashier name">
+            <button class="btn btn-outline-primary" id="shift-start" type="button">Start shift</button>
+          </div>
+          <div class="input-group">
+            <input type="number" step="0.01" class="form-control" id="shift-counted" placeholder="Counted cash (Rs)">
+            <button class="btn btn-outline-secondary" id="shift-end" type="button">End last shift</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Organization details -->
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6 mb-3">Organization (for receipts)</h2>
+          <div class="mb-2">
+            <label class="form-label small" for="org-name">Name</label>
+            <input type="text" class="form-control" id="org-name" value="${escapeAttr(settings.orgName || '')}">
+          </div>
+          <div class="mb-2">
+            <label class="form-label small" for="org-addr">Address</label>
+            <textarea class="form-control" id="org-addr" rows="2">${escapeHtml(settings.orgAddress || '')}</textarea>
+          </div>
+          <button type="button" class="btn btn-outline-primary btn-sm" id="save-org">Save</button>
+        </div>
+      </div>
+
+      <!-- Export and backup card -->
+      <div class="card mb-3 ${stale ? 'border-warning' : ''}">
+        <div class="card-body">
+          <h2 class="h6 mb-3">Export and backup</h2>
+          <div class="small text-muted mb-2">Records: ${donations.length} · Date range: ${escapeHtml(min)} to ${escapeHtml(max)}</div>
+          <div class="small mb-2">Last backup: ${escapeHtml(settings.lastBackupAt ? new Date(settings.lastBackupAt).toLocaleString() : 'Never')} ${stale ? '<span class="badge bg-warning text-dark">Stale</span>' : ''}</div>
+          <div class="d-grid gap-2">
+            <button type="button" class="btn btn-outline-primary" id="export-btn">Export backup (JSON)</button>
+            <button type="button" class="btn btn-outline-secondary" id="export-csv-btn">Export donations (CSV)</button>
+            <button type="button" class="btn btn-outline-secondary" id="restore-btn">Restore from file (replace)</button>
+            <button type="button" class="btn btn-outline-secondary" id="merge-btn">Merge backup from file</button>
+            <label class="form-check mt-1">
+              <input class="form-check-input" type="checkbox" id="encrypt-backup">
+              <span class="form-check-label small">Encrypt backup with passphrase</span>
+            </label>
+            <input type="password" class="form-control form-control-sm" id="backup-pass" placeholder="Passphrase (optional)" autocomplete="off">
+            <input type="file" id="restore-file" accept="application/json,.json" hidden>
+          </div>
+        </div>
+      </div>
+
+      <!-- Campaigns -->
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6 mb-2">Campaigns / Funds</h2>
+          <div id="campaigns-list" class="mb-2"></div>
+          <div class="input-group mb-2">
+            <input type="text" class="form-control" id="camp-name" placeholder="Campaign name">
+            <input type="number" class="form-control" id="camp-target" placeholder="Target (Rs)">
+            <button class="btn btn-outline-primary" id="camp-add" type="button">Add</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pledges -->
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6 mb-2">Recurring pledges</h2>
+          <div id="pledges-list" class="mb-2"></div>
+          <div class="row g-2 mb-2">
+            <div class="col-6"><input type="text" class="form-control" id="pl-donor" placeholder="Donor"></div>
+            <div class="col-6"><input type="number" step="0.01" class="form-control" id="pl-amount" placeholder="Amount (Rs)"></div>
+            <div class="col-6"><input type="text" class="form-control" id="pl-purpose" placeholder="Purpose"></div>
+            <div class="col-6"><input type="date" class="form-control" id="pl-due" placeholder="Next due"></div>
+          </div>
+          <button class="btn btn-outline-primary btn-sm" id="pl-add" type="button">Add pledge</button>
+        </div>
+      </div>
+
+      <!-- Roles -->
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6 mb-2">Roles & access</h2>
+          <div id="roles-list" class="mb-2"></div>
+          <div class="row g-2 mb-2">
+            <div class="col-4"><input type="text" class="form-control" id="role-name" placeholder="Name"></div>
+            <div class="col-4"><input type="text" class="form-control" id="role-role" placeholder="Role (admin/cashier)"></div>
+            <div class="col-4"><input type="password" inputmode="numeric" class="form-control" id="role-pin" placeholder="PIN"></div>
+          </div>
+          <button class="btn btn-outline-primary btn-sm" id="role-add" type="button">Add role</button>
+        </div>
+      </div>
+
+      <!-- Kiosk -->
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6 mb-2">Kiosk / self-service mode</h2>
+          <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" id="kiosk-switch" ${settings.kioskMode ? 'checked' : ''}>
+            <label class="form-check-label" for="kiosk-switch">Enable kiosk mode (large buttons, no edit)</label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Audit -->
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6 mb-2">Audit log</h2>
+          <div class="small text-muted mb-2" id="audit-status">Not checked.</div>
+          <button class="btn btn-outline-primary btn-sm" id="audit-verify" type="button">Verify integrity</button>
+        </div>
+      </div>
+
+      <!-- CSV import -->
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6 mb-2">Import donations (CSV)</h2>
+          <input type="file" id="csv-file" accept=".csv,text/csv" class="form-control mb-2">
+          <button class="btn btn-outline-primary btn-sm" id="csv-import" type="button">Import</button>
+        </div>
+      </div>
+
+      <!-- Sync & cloud backup -->
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6 mb-2">Sync & cloud backup</h2>
+          <div class="small text-muted mb-2">Multi-device sync requires a backend. Use encrypted backups to move data between devices. Auto-backup downloads a file every ${escapeHtml(String(settings.backupScheduleDays))} days.</div>
+          <div class="input-group mb-2">
+            <span class="input-group-text">Days</span>
+            <input type="number" class="form-control" id="backup-days" value="${escapeAttr(String(settings.backupScheduleDays))}">
+            <button class="btn btn-outline-primary" id="save-backup-days" type="button">Save</button>
+          </div>
+          <button class="btn btn-outline-secondary btn-sm" id="auto-backup" type="button">Download backup now</button>
+        </div>
+      </div>
+
+      <!-- Install -->
+      <div class="card mb-3" id="install-card">
+        <div class="card-body">
+          <h2 class="h6 mb-2">Install app</h2>
+          <div class="small text-muted mb-2" id="install-status">Checking install availability…</div>
+          <button type="button" class="btn btn-outline-primary btn-sm" id="install-btn" style="display:none;">Install</button>
+        </div>
+      </div>
+
+      <!-- Security -->
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6 mb-3">Security</h2>
+          <div class="small text-muted mb-2">Optional 4-8 digit PIN lock on app open.</div>
+          <div class="input-group mb-2">
+            <input type="password" inputmode="numeric" class="form-control" id="pin-input" placeholder="${settings.pin ? 'PIN set (enter new to change)' : 'Set PIN'}" autocomplete="off">
+            <button class="btn btn-outline-primary" id="save-pin" type="button">Save</button>
+            ${settings.pin ? '<button class="btn btn-outline-danger" id="clear-pin" type="button">Clear</button>' : ''}
+          </div>
+        </div>
+      </div>
+
+      <!-- Clear data -->
+      <div class="card mb-3 border-danger">
+        <div class="card-body">
+          <h2 class="h6 text-danger mb-2">Danger zone</h2>
+          <div class="d-grid gap-2">
+            <button type="button" class="btn btn-outline-secondary" id="sample-btn">Load sample data</button>
+            <button type="button" class="btn btn-outline-danger" id="clear-btn">Clear all data</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+
+  container.querySelector('#theme-switch').addEventListener('change', () => {
+    window.App.toggleTheme();
+  });
+
+  container.querySelector('#lang-select').addEventListener('change', async (e) => {
+    await updateSettings({ lang: e.target.value });
+    document.documentElement.dir = e.target.value === 'ur' ? 'rtl' : 'ltr';
+    document.documentElement.lang = e.target.value === 'ur' ? 'ur' : 'en';
+    alert('Language saved. Note: full Urdu translation is not yet implemented (experimental).');
+  });
+  const s0 = await getSettings();
+  document.documentElement.dir = s0.lang === 'ur' ? 'rtl' : 'ltr';
+  document.documentElement.lang = s0.lang === 'ur' ? 'ur' : 'en';
+
+  container.querySelector('#verify-donations').addEventListener('click', async () => {
+    const r = await verifyDonations();
+    container.querySelector('#integrity-status').textContent = r.ok ? ('OK: ' + r.count + ' donations verified') : ('FAILED: ' + r.reason);
+  });
+  container.querySelector('#verify-audit2').addEventListener('click', async () => {
+    const r = await verifyAudit();
+    container.querySelector('#integrity-status').textContent = r.ok ? ('Audit OK: ' + r.count) : ('Audit FAILED: ' + r.reason);
+  });
+
+  // reconciliation
+  container.querySelector('#recon-run').addEventListener('click', async () => {
+    const f = container.querySelector('#recon-file').files[0];
+    if (!f) { alert('Select a CSV file'); return; }
+    const text = await f.text();
+    const rows = parseCSV(text);
+    const donations = await getDonations();
+    const res = reconcileSettlements(rows, donations);
+    container.querySelector('#recon-status').innerHTML = 'Matched: ' + res.matched.length + ' · Unmatched settlements: ' + res.unmatchedSettlements.length + ' · Unmatched donations: ' + res.unmatchedDonations.length;
+  });
+
+  // shifts
+  async function renderShifts() {
+    const shifts = await getShifts();
+    const el = container.querySelector('#shifts-list');
+    if (!el) return;
+    el.innerHTML = shifts.slice().reverse().map((s) => `<div>${escapeHtml(s.cashier)}: ${new Date(s.startedAt).toLocaleString()}${s.endedAt ? ' → ' + new Date(s.endedAt).toLocaleString() + ' (variance ' + (s.variance/100).toFixed(2) + ')' : ' (open)'}</div>`).join('') || 'No shifts.';
+  }
+  await renderShifts();
+  container.querySelector('#shift-start').addEventListener('click', async () => {
+    const name = container.querySelector('#shift-cashier').value.trim() || 'cashier';
+    await startShift(name);
+    await renderShifts();
+  });
+  container.querySelector('#shift-end').addEventListener('click', async () => {
+    const shifts = await getShifts();
+    const open = shifts.slice().reverse().find((s) => !s.endedAt);
+    if (!open) { alert('No open shift'); return; }
+    const counted = Math.round(parseFloat(container.querySelector('#shift-counted').value || '0') * 100);
+    await endShift(open.id, counted);
+    await renderShifts();
+  });
+
+  container.querySelector('#save-org').addEventListener('click', async () => {
+    await updateSettings({
+      orgName: container.querySelector('#org-name').value.trim(),
+      orgAddress: container.querySelector('#org-addr').value.trim(),
+    });
+    alert('Saved.');
+  });
+
+  // Export JSON
+  container.querySelector('#export-btn').addEventListener('click', async () => {
+    try {
+      let data = await exportBackup();
+      const pass = container.querySelector('#backup-pass').value.trim();
+      const enc = container.querySelector('#encrypt-backup').checked;
+      if (enc) {
+        if (!pass) { alert('Enter a passphrase to encrypt.'); return; }
+        data = await encryptBackup(data, pass);
+      }
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = enc ? 'donation-pos-backup.enc.json' : 'donation-pos-backup.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      alert('Export failed: ' + (e && e.message ? e.message : e));
+    }
+  });
+
+  // CSV export
+  container.querySelector('#export-csv-btn').addEventListener('click', async () => {
+    const rows = await getDonations();
+    const header = ['id','date','donor','amount_paise','purpose','mode','note'];
+    const lines = [header.join(',')];
+    for (const d of rows) {
+      lines.push([
+        csv(d.id), csv((d.createdAt||'').slice(0,10)), csv(d.donorName||''), d.amount, csv(d.purpose||''), csv(d.mode||''), csv(d.note||'')
+      ].join(','));
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'donations.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  });
+
+  const fileInput = container.querySelector('#restore-file');
+  const handleRestore = async (mode) => {
+    fileInput.click();
+    fileInput.onchange = async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) { fileInput.value = ''; return; }
+      try {
+        let text = await file.text();
+        let obj = JSON.parse(text);
+        const pass = container.querySelector('#backup-pass').value.trim();
+        if (obj && obj.encrypted) {
+          obj = await decryptBackup(obj, pass);
+        }
+        const v = validateBackup(obj);
+        if (!v.ok) { alert('Invalid backup: ' + v.error); return; }
+        const ok = await confirmModal(mode === 'merge' ? 'Merge backup into current data?' : 'Restore backup? This replaces all current data.');
+        if (!ok) return;
+        await applyBackup(obj, mode);
+        alert('Done.');
+      } catch (err) {
+        alert('Failed: ' + (err && err.message ? err.message : err));
+      } finally {
+        fileInput.value = '';
+        fileInput.onchange = null;
+      }
+    };
+  };
+  container.querySelector('#restore-btn').addEventListener('click', () => handleRestore('replace'));
+  container.querySelector('#merge-btn').addEventListener('click', () => handleRestore('merge'));
+
+  // PIN
+  container.querySelector('#save-pin').addEventListener('click', async () => {
+    const val = container.querySelector('#pin-input').value.trim();
+    if (val === '') { alert('Enter a PIN.'); return; }
+    if (!/^\d{4,8}$/.test(val)) { alert('PIN must be 4-8 digits.'); return; }
+    await updateSettings({ pin: val });
+    sessionStorage.setItem('dp_unlocked', '1');
+    alert('PIN saved.');
+    render(container);
+  });
+  const clearPinBtn = container.querySelector('#clear-pin');
+  if (clearPinBtn) {
+    clearPinBtn.addEventListener('click', async () => {
+      await updateSettings({ pin: '' });
+      alert('PIN cleared.');
+      render(container);
+    });
+  }
+
+  // sample data
+  container.querySelector('#sample-btn').addEventListener('click', async () => {
+    const n = await loadSampleData();
+    alert(n ? `Added ${n} sample donations.` : 'Sample data already loaded.');
+  });
+
+  // clear data
+  container.querySelector('#clear-btn').addEventListener('click', async () => {
+    const typed = prompt('Type CLEAR to confirm deleting all data.');
+    if (typed !== 'CLEAR') return;
+    await clearAll();
+    alert('All data cleared.');
+  });
+
+  // Campaigns list + add
+  const renderCampaigns = async () => {
+    const list = await getCampaigns();
+    const el = container.querySelector('#campaigns-list');
+    if (!el) return;
+    el.innerHTML = list.map((c) => `<div class="d-flex justify-content-between align-items-center mb-1"><span>${escapeHtml(c.name)} (target ${formatMoney(c.target || 0)})</span><button class="btn btn-sm btn-outline-danger del-camp" data-id="${escapeAttr(c.id)}">x</button></div>`).join('') || '<div class="text-muted small">No campaigns.</div>';
+    el.querySelectorAll('.del-camp').forEach((b) => b.addEventListener('click', async () => { await deleteCampaign(b.dataset.id); renderCampaigns(); }));
+  };
+  renderCampaigns();
+  container.querySelector('#camp-add').addEventListener('click', async () => {
+    const name = container.querySelector('#camp-name').value.trim();
+    if (!name) return;
+    const target = Math.round((parseFloat(container.querySelector('#camp-target').value) || 0) * 100);
+    await saveCampaign({ id: 'camp-' + Date.now(), name, target });
+    container.querySelector('#camp-name').value = '';
+    container.querySelector('#camp-target').value = '';
+    renderCampaigns();
+  });
+
+  // Pledges list + add
+  const renderPledges = async () => {
+    const list = await getPledges();
+    const el = container.querySelector('#pledges-list');
+    if (!el) return;
+    el.innerHTML = list.map((p) => `<div class="d-flex justify-content-between align-items-center mb-1"><span>${escapeHtml(p.donorName)} — ${formatMoney(p.amount)} (due ${escapeHtml(p.nextDue || '')})</span><span><button class="btn btn-sm btn-outline-success collect-pl me-1" data-id="${escapeAttr(p.id)}">Collect</button><button class="btn btn-sm btn-outline-danger del-pl" data-id="${escapeAttr(p.id)}">x</button></span></div>`).join('') || '<div class="text-muted small">No pledges.</div>';
+    el.querySelectorAll('.del-pl').forEach((b) => b.addEventListener('click', async () => { await deletePledge(b.dataset.id); renderPledges(); }));
+    el.querySelectorAll('.collect-pl').forEach((b) => b.addEventListener('click', async () => {
+      const pledge = (await getPledges()).find((x) => x.id === b.dataset.id);
+      if (!pledge) return;
+      const amtStr = prompt('Amount to collect (Rs):', (pledge.amount / 100).toFixed(2));
+      if (amtStr === null) return;
+      const amt = Math.round((parseFloat(amtStr) || 0) * 100);
+      if (amt <= 0) { alert('Invalid amount.'); return; }
+      const mode = prompt('Payment mode (cash/easypaisa/cheque):', 'cash') || 'cash';
+      await collectPledge(pledge, amt, mode.trim().toLowerCase());
+      alert('Pledge collected. Next due advanced.');
+      await renderPledges();
+    }));
+  };
+  renderPledges();
+  container.querySelector('#pl-add').addEventListener('click', async () => {
+    const donor = container.querySelector('#pl-donor').value.trim();
+    const amount = Math.round((parseFloat(container.querySelector('#pl-amount').value) || 0) * 100);
+    if (!donor || amount <= 0) return;
+    await savePledge({ id: 'pl-' + Date.now(), donorName: donor, amount, purpose: container.querySelector('#pl-purpose').value.trim() || 'General', nextDue: container.querySelector('#pl-due').value || new Date().toISOString().slice(0,10), active: true });
+    container.querySelector('#pl-donor').value = '';
+    container.querySelector('#pl-amount').value = '';
+    renderPledges();
+  });
+
+  // Roles list + add
+  const renderRoles = async () => {
+    const list = await getRoles();
+    const el = container.querySelector('#roles-list');
+    if (!el) return;
+    el.innerHTML = list.map((r) => `<div class="d-flex justify-content-between align-items-center mb-1"><span>${escapeHtml(r.name)} — ${escapeHtml(r.role)}</span><button class="btn btn-sm btn-outline-danger del-role" data-name="${escapeAttr(r.name)}">x</button></div>`).join('') || '<div class="text-muted small">No roles.</div>';
+    el.querySelectorAll('.del-role').forEach((b) => b.addEventListener('click', async () => { await deleteRole(b.dataset.name); renderRoles(); }));
+  };
+  renderRoles();
+  container.querySelector('#role-add').addEventListener('click', async () => {
+    const name = container.querySelector('#role-name').value.trim();
+    const role = container.querySelector('#role-role').value.trim() || 'cashier';
+    const pin = container.querySelector('#role-pin').value.trim();
+    if (!name || !/^\d{4,8}$/.test(pin)) { alert('Name and 4-8 digit PIN required.'); return; }
+    await saveRole({ name, role, pin });
+    container.querySelector('#role-name').value = '';
+    container.querySelector('#role-role').value = '';
+    container.querySelector('#role-pin').value = '';
+    renderRoles();
+  });
+
+  // Kiosk toggle
+  const ksw = container.querySelector('#kiosk-switch');
+  if (ksw) ksw.addEventListener('change', async () => { await updateSettings({ kioskMode: ksw.checked }); if (ksw.checked) document.body.classList.add('kiosk'); else document.body.classList.remove('kiosk'); });
+
+  // Audit verify
+  const av = container.querySelector('#audit-verify');
+  if (av) av.addEventListener('click', async () => {
+    const r = await verifyAudit();
+    const st = container.querySelector('#audit-status');
+    if (st) st.textContent = r.ok ? `OK — ${r.count} entries, chain intact.` : `FAILED: ${r.reason}`;
+  });
+
+  // CSV import
+  const ci = container.querySelector('#csv-import');
+  if (ci) ci.addEventListener('click', async () => {
+    const file = container.querySelector('#csv-file').files[0];
+    if (!file) return;
+    const text = await file.text();
+    const rows = parseCSV(text);
+    const res = await importDonationsFromRows(rows);
+    alert(`Imported: ${res.added} added, ${res.updated} updated.`);
+  });
+
+  const sbd = container.querySelector('#save-backup-days');
+  if (sbd) sbd.addEventListener('click', async () => {
+    const v = parseInt(container.querySelector('#backup-days').value, 10);
+    await updateSettings({ backupScheduleDays: Number.isInteger(v) && v > 0 ? v : 7 });
+    alert('Saved.');
+  });
+  const ab = container.querySelector('#auto-backup');
+  if (ab) ab.addEventListener('click', async () => {
+    const data = await exportBackup();
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'donation-pos-autobackup.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    URL.revokeObjectURL(url);
+  });
+
+  // Install guidance
+  setupInstall(container);
+}
+
+function setupInstall(container) {
+  const status = container.querySelector('#install-status');
+  const btn = container.querySelector('#install-btn');
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+  if (isStandalone) {
+    status.textContent = 'App is installed.';
+    return;
+  }
+  if (isIOS) {
+    status.innerHTML = 'On iPhone/iPad: tap Share, then "Add to Home Screen".';
+    return;
+  }
+  if (window.App && window.App.deferredInstall) {
+    status.textContent = 'Install available.';
+    btn.style.display = '';
+  } else {
+    status.textContent = 'Install not available yet (browse a bit, then reopen settings).';
+  }
+  btn.addEventListener('click', async () => {
+    const dp = window.App && window.App.deferredInstall;
+    if (!dp) return;
+    dp.prompt();
+    const choice = await dp.userChoice;
+    if (choice.outcome === 'accepted') {
+      window.App.deferredInstall = null;
+      status.textContent = 'Installed.';
+      btn.style.display = 'none';
+    }
+  });
+  document.addEventListener('installavailable', () => {
+    status.textContent = 'Install available.';
+    btn.style.display = '';
+  }, { once: true });
+}
+
+function confirmModal(message) {
+  return new Promise((resolve) => {
+    const id = 'confirmModal';
+    const active0 = document.activeElement;
+    if (active0 && active0 !== document.body && typeof active0.blur === 'function' && active0.closest && active0.closest('.modal')) active0.blur();
+    document.querySelectorAll('#' + id).forEach((m) => { try { m.setAttribute('inert', ''); } catch (e) {} m.remove(); });
+    const html = `
+      <div class="modal fade" id="${id}" tabindex="-1">
+        <div class="modal-dialog">
+          <div class="modal-content">
+            <div class="modal-body">${escapeHtml(message)}</div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" id="c-cancel">Cancel</button>
+              <button type="button" class="btn btn-danger" id="c-ok">Confirm</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+    const wrap = document.createElement('div');
+    wrap.innerHTML = html;
+    document.body.appendChild(wrap.firstElementChild);
+    const el = document.getElementById(id);
+    const modal = new bootstrap.Modal(el);
+    el.addEventListener('hide.bs.modal', () => {
+      const a = document.activeElement;
+      if (a && el.contains(a) && typeof a.blur === 'function') a.blur();
+    });
+    el.querySelector('#c-ok').addEventListener('click', () => { const a = document.activeElement; if (a && typeof a.blur === 'function') a.blur(); resolve(true); modal.hide(); });
+    el.querySelector('#c-cancel').addEventListener('click', () => { const a = document.activeElement; if (a && typeof a.blur === 'function') a.blur(); resolve(false); modal.hide(); });
+    el.addEventListener('hidden.bs.modal', () => resolve(false), { once: true });
+    modal.show();
+  });
+}
+
+function csv(v) { return '"' + String(v).replace(/"/g, '""') + '"'; }
+function escapeHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function escapeAttr(s) { return String(s).replace(/"/g,'&quot;'); }

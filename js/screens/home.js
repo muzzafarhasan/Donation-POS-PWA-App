@@ -1,0 +1,94 @@
+import { getDonations, getSettings, isBackupStale, getPledges, duePledges, getCampaigns, collectPledge } from '../data.js';
+import { formatMoney } from '../format.js';
+
+export const title = 'Home';
+
+export async function render(container) {
+  const donations = await getDonations();
+  const settings = await getSettings();
+  const pledges = await getPledges();
+  const campaigns = await getCampaigns();
+  const staleBanner = isBackupStale(settings) && donations.length ? '<div class="alert alert-warning py-2 small">Backup is overdue. <a href="#/settings">Back up now</a>.</div>' : '';
+  const today = new Date().toISOString().slice(0, 10);
+  const todayDonations = donations.filter((d) => (d.createdAt || '').slice(0, 10) === today);
+  const total = todayDonations.reduce((s, d) => s + d.amount, 0);
+  const recent = donations.slice().sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')).slice(0, 5);
+  const due = duePledges(pledges);
+
+  container.innerHTML = `
+    <div class="container py-3">
+      ${staleBanner}
+      <div class="row g-3">
+        <div class="col-12">
+          <div class="card shadow-sm">
+            <div class="card-body text-center">
+              <div class="text-muted small">Today's total</div>
+              <div class="display-5 fw-bold">${formatMoney(total)}</div>
+              <div class="text-muted">${todayDonations.length} donation${todayDonations.length === 1 ? '' : 's'}</div>
+            </div>
+          </div>
+        </div>
+        <div class="col-12">
+          <a href="#/donate" class="btn btn-primary btn-lg w-100">New donation</a>
+        </div>
+        ${due.length ? `
+        <div class="col-12">
+          <h2 class="h6 text-muted mb-2">Due pledges (${due.length})</h2>
+          <ul class="list-group">
+            ${due.map((p) => `<li class="list-group-item d-flex justify-content-between align-items-center">
+              <div><div class="fw-semibold">${escapeHtml(p.donorName || 'Anonymous')}</div><div class="small text-muted">${escapeHtml(p.purpose || '')} · due ${escapeHtml(p.nextDue || '')}</div></div>
+              <div class="d-flex align-items-center gap-2"><span class="fw-bold">${formatMoney(p.amount)}</span><button class="btn btn-sm btn-outline-success collect-pledge" data-id="${escapeAttr(p.id)}">Collect</button></div>
+            </li>`).join('')}
+          </ul>
+        </div>` : ''}
+        ${campaigns.length ? `
+        <div class="col-12">
+          <h2 class="h6 text-muted mb-2">Campaigns</h2>
+          ${campaigns.map((c) => {
+            const raised = donations.filter((d) => d.campaignId === c.id).reduce((s, d) => s + d.amount, 0);
+            const pct = c.target ? Math.min(100, Math.round(raised / c.target * 100)) : 0;
+            return `<div class="card mb-2"><div class="card-body">
+              <div class="d-flex justify-content-between"><span class="fw-semibold">${escapeHtml(c.name)}</span><span class="small text-muted">${formatMoney(raised)}${c.target ? ' / ' + formatMoney(c.target) : ''}</span></div>
+              ${c.target ? `<div class="progress mt-2" style="height:6px;"><div class="progress-bar" style="width:${pct}%"></div></div>` : ''}
+            </div></div>`;
+          }).join('')}
+        </div>` : ''}
+        <div class="col-12">
+          <h2 class="h6 text-muted mb-2">Recent donations</h2>
+          ${recent.length === 0 ? '<div class="text-muted small">No donations yet.</div>' : ''}
+          <ul class="list-group">
+            ${recent.map((d) => `
+              <li class="list-group-item d-flex justify-content-between align-items-center">
+                <div>
+                  <div class="fw-semibold">${escapeHtml(d.donorName || 'Anonymous')}</div>
+                  <div class="small text-muted">${escapeHtml(d.purpose || '')} · ${escapeHtml(d.mode || '')}</div>
+                </div>
+                <span class="fw-bold">${formatMoney(d.amount)}</span>
+              </li>`).join('')}
+          </ul>
+        </div>
+      </div>
+    </div>`;
+  // wire collect buttons
+  container.querySelectorAll('.collect-pledge').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.id;
+      const pledges = await getPledges();
+      const pledge = pledges.find((x) => x.id === id);
+      if (!pledge) return;
+      const amtStr = prompt('Amount to collect (Rs):', (pledge.amount / 100).toFixed(2));
+      if (amtStr === null) return;
+      const amt = Math.round((parseFloat(amtStr) || 0) * 100);
+      if (amt <= 0) { alert('Invalid amount.'); return; }
+      const mode = prompt('Payment mode (cash/easypaisa/cheque):', 'cash') || 'cash';
+      await collectPledge(pledge, amt, mode.trim().toLowerCase());
+      alert('Pledge collected. Next due advanced.');
+      window.App && window.App.renderCurrent();
+    });
+  });
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+function escapeAttr(s) { return String(s).replace(/"/g,'&quot;'); }

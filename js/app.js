@@ -1,0 +1,265 @@
+import { onDataChange } from './data.js';
+import { getSettings, updateSettings, hashPin } from './data.js';
+import * as format from './format.js';
+
+export const VERSION = '1.0.23';
+
+const routes = new Map();
+let currentCleanup = null;
+let currentScreen = null;
+
+export function registerRoute(path, screenModule) {
+  routes.set(path, screenModule);
+}
+
+function basePath(hash) {
+  const h = hash || location.hash || '#/';
+  const q = h.indexOf('?');
+  return q >= 0 ? h.slice(0, q) : h;
+}
+
+function queryParams(hash) {
+  const h = hash || location.hash || '';
+  const q = h.indexOf('?');
+  if (q < 0) return new URLSearchParams();
+  return new URLSearchParams(h.slice(q + 1));
+}
+
+
+export async function navigate(path) {
+  if (path && path !== location.hash) {
+    location.hash = path;
+  } else {
+    await renderCurrent();
+  }
+}
+
+async function renderCurrent() {
+  const bp = basePath();
+  const screen = routes.get(bp) || routes.get('#/');
+  const container = document.getElementById('app');
+  if (!container) return;
+  if (typeof currentCleanup === 'function') {
+    try { currentCleanup(); } catch (e) { console.error(e); }
+    currentCleanup = null;
+  }
+  // move focus out of any modal and mark inert before removing, to avoid
+  // aria-hidden accessibility warnings when a descendant retains focus
+  const active = document.activeElement;
+  if (active && active !== document.body && typeof active.blur === 'function') {
+    const inModal = active.closest && active.closest('.modal');
+    if (inModal) active.blur();
+  }
+  document.querySelectorAll('.modal').forEach((m) => {
+    try { m.setAttribute('inert', ''); } catch (e) {}
+    m.remove();
+  });
+  document.querySelectorAll('.modal-backdrop').forEach((m) => m.remove());
+  document.body.classList.remove('modal-open');
+  container.innerHTML = '';
+  currentScreen = screen;
+  const title = screen && screen.title ? screen.title : 'Donation POS';
+  document.title = title + ' — Donation POS';
+  // active nav
+  const nav = document.getElementById('app-nav');
+  if (nav) {
+    nav.querySelectorAll('a.app-nav__link').forEach((a) => {
+      const href = a.getAttribute('href');
+      if (href === bp) {
+        a.setAttribute('aria-current', 'page');
+        a.classList.add('active');
+      } else {
+        a.removeAttribute('aria-current');
+        a.classList.remove('active');
+      }
+    });
+    const active = nav.querySelector('a.app-nav__link[aria-current="page"]');
+    if (active) {
+      try { active.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); } catch (e) { active.scrollIntoView(); }
+    }
+  }
+  updateScrollFades();
+  if (!screen) return;
+  try {
+    await screen.render(container);
+    if (typeof screen.mount === 'function') {
+      const c = screen.mount(container);
+      if (typeof c === 'function') currentCleanup = c;
+    }
+  } catch (e) {
+    console.error(e);
+    container.innerHTML = '<div class="alert alert-danger m-3">Failed to load screen.</div>';
+  }
+}
+
+function updateScrollFades() {
+  const nav = document.getElementById('app-nav');
+  if (!nav) return;
+  const atStart = nav.scrollLeft <= 1;
+  const atEnd = nav.scrollLeft + nav.clientWidth >= nav.scrollWidth - 1;
+  nav.classList.toggle('is-scroll-start', atStart);
+  nav.classList.toggle('is-scroll-end', atEnd);
+}
+
+let themeCache = null;
+async function applyStoredTheme() {
+  const s = await getSettings();
+  themeCache = s.theme;
+  const effective = themeCache || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  document.documentElement.setAttribute('data-theme', effective);
+}
+
+export async function toggleTheme() {
+  const s = await getSettings();
+  const current = s.theme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  const next = current === 'dark' ? 'light' : 'dark';
+  await updateSettings({ theme: next });
+  document.documentElement.setAttribute('data-theme', next);
+}
+
+function showPinLock(pin) {
+  return new Promise((resolve) => {
+    const overlay = document.createElement('div');
+    overlay.id = 'pin-lock';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:var(--bs-body-bg,#fff);display:flex;align-items:center;justify-content:center;';
+    overlay.innerHTML = `
+      <div class="card shadow p-4" style="max-width:320px;width:90%;">
+        <h2 class="h5 text-center mb-3">Enter PIN</h2>
+        <input type="password" inputmode="numeric" class="form-control form-control-lg text-center" id="pin-input" autocomplete="off">
+        <div class="text-danger small mt-2 text-center" id="pin-err"></div>
+        <button class="btn btn-primary w-100 mt-3" id="pin-ok">Unlock</button>
+      </div>`;
+    document.body.appendChild(overlay);
+    const input = overlay.querySelector('#pin-input');
+    const err = overlay.querySelector('#pin-err');
+    const ok = overlay.querySelector('#pin-ok');
+    const tryUnlock = async () => {
+      const h = await hashPin(input.value.trim());
+      if (h && h === pin) {
+        sessionStorage.setItem('dp_unlocked', '1');
+        overlay.remove();
+        resolve();
+      } else {
+        err.textContent = 'Incorrect PIN';
+        input.value = '';
+        input.focus();
+      }
+    };
+    ok.addEventListener('click', tryUnlock);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') tryUnlock(); });
+    setTimeout(() => input.focus(), 50);
+  });
+}
+
+function showUpdateBanner() {
+  if (document.getElementById('update-banner')) return;
+  const b = document.createElement('div');
+  b.id = 'update-banner';
+  b.className = 'position-fixed top-0 start-50 translate-middle-x mt-2 p-2';
+  b.style.zIndex = '1090';
+  b.innerHTML = '<div class="alert alert-info shadow-sm py-2 px-3 mb-0">Update available. <button class="btn btn-sm btn-primary ms-2" id="reload-app">Reload</button></div>';
+  document.body.appendChild(b);
+  document.getElementById('reload-app').addEventListener('click', () => location.reload());
+}
+
+window.App = {
+  VERSION,
+  navigate,
+  toggleTheme,
+  renderCurrent,
+  basePath,
+  queryParams,
+  data: null,
+  format,
+};
+
+// wire data accessors lazily
+import('./data.js').then((m) => {
+  window.App.data = m;
+});
+
+onDataChange(async () => {
+  // re-render visible screen on data mutations
+  await renderCurrent();
+});
+
+window.addEventListener('hashchange', () => { renderCurrent(); });
+
+// Accessibility: before a Bootstrap modal is hidden, move focus out of it and
+// mark it inert so aria-hidden does not conflict with a focused descendant.
+document.addEventListener('hide.bs.modal', (e) => {
+  const modal = e && e.target;
+  const active = document.activeElement;
+  if (modal && active && modal.contains && modal.contains(active) && typeof active.blur === 'function') {
+    active.blur();
+  }
+  if (modal && typeof modal.setAttribute === 'function') {
+    try { modal.setAttribute('inert', ''); } catch (err) {}
+  }
+}, true);
+document.addEventListener('show.bs.modal', (e) => {
+  const modal = e && e.target;
+  if (modal && typeof modal.removeAttribute === 'function') {
+    try { modal.removeAttribute('inert'); } catch (err) {}
+  }
+}, true);
+window.addEventListener('DOMContentLoaded', async () => {
+  await applyStoredTheme();
+  try {
+    const s = await getSettings();
+    document.documentElement.dir = s.lang === 'ur' ? 'rtl' : 'ltr';
+    document.documentElement.lang = s.lang === 'ur' ? 'ur' : 'en';
+  } catch (e) {}
+  try { const s = await getSettings(); if (s.kioskMode) document.body.classList.add('kiosk'); } catch (e) {}
+  // PIN lock
+  try {
+    const s = await getSettings();
+    if (s.pin && sessionStorage.getItem('dp_unlocked') !== '1') {
+      await showPinLock(s.pin);
+    }
+  } catch (e) { console.error(e); }
+  const nav = document.getElementById('app-nav');
+  if (nav) {
+    nav.addEventListener('scroll', updateScrollFades, { passive: true });
+    window.addEventListener('resize', updateScrollFades);
+    updateScrollFades();
+  }
+  // register service worker
+  if ('serviceWorker' in navigator) {
+    try {
+      const reg = await navigator.serviceWorker.register('./sw.js');
+      reg.addEventListener('updatefound', () => {
+        const nw = reg.installing;
+        if (!nw) return;
+        nw.addEventListener('statechange', () => {
+          if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+            showUpdateBanner();
+          }
+        });
+      });
+    } catch (e) { console.error(e); }
+  }
+  // capture install prompt
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    window.App.deferredInstall = e;
+    document.dispatchEvent(new CustomEvent('installavailable'));
+  });
+  // register routes
+  const [home, donate, receipts, donors, till, reports, settings] = await Promise.all([
+    import('./screens/home.js'), import('./screens/donate.js'), import('./screens/receipts.js'),
+    import('./screens/donors.js'), import('./screens/till.js'), import('./screens/reports.js'),
+    import('./screens/settings.js'),
+  ]);
+  registerRoute('#/', home);
+  registerRoute('#/donate', donate);
+  registerRoute('#/receipts', receipts);
+  registerRoute('#/donors', donors);
+  registerRoute('#/till', till);
+  registerRoute('#/reports', reports);
+  registerRoute('#/settings', settings);
+  if (!location.hash) location.hash = '#/';
+  await renderCurrent();
+});
+
+export { renderCurrent as _renderCurrent };

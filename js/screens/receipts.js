@@ -1,0 +1,247 @@
+import { getDonations, deleteDonation, getSettings, saveDonation } from '../data.js';
+import { formatMoney } from '../format.js';
+
+export const title = 'Receipts';
+
+let search = '';
+let from = '';
+let to = '';
+let lastDeleted = null;
+let undoTimer = null;
+
+export async function render(container) {
+  const all = await getDonations();
+  const filtered = all.filter((d) => {
+    const q = search.toLowerCase();
+    const matchQ = !q || (d.donorName || '').toLowerCase().includes(q) || (d.purpose || '').toLowerCase().includes(q) || (d.note || '').toLowerCase().includes(q);
+    const date = (d.createdAt || '').slice(0, 10);
+    const matchFrom = !from || date >= from;
+    const matchTo = !to || date <= to;
+    return matchQ && matchFrom && matchTo;
+  }).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+
+  container.innerHTML = `
+    <div class="container py-3">
+      <div class="row g-2 mb-3">
+        <div class="col-12">
+          <input type="search" class="form-control" id="search" placeholder="Search donor, purpose, note" value="${escapeAttr(search)}">
+        </div>
+        <div class="col-6">
+          <input type="date" class="form-control" id="from" value="${escapeAttr(from)}">
+        </div>
+        <div class="col-6">
+          <input type="date" class="form-control" id="to" value="${escapeAttr(to)}">
+        </div>
+      </div>
+      <ul class="list-group">
+        ${filtered.length === 0 ? '<li class="list-group-item text-muted">No receipts found.</li>' : ''}
+        ${filtered.map((d) => `
+          <li class="list-group-item">
+            <div class="d-flex justify-content-between align-items-start">
+              <div>
+                <div class="fw-semibold">${escapeHtml(d.donorName || 'Anonymous')}</div>
+                <div class="small text-muted">${escapeHtml(d.purpose || '')} · ${escapeHtml(d.mode || '')} · ${(d.createdAt || '').slice(0,10)}</div>
+              </div>
+              <div class="text-end">
+                <div class="fw-bold">${formatMoney(d.amount)}</div>
+                <div class="btn-group btn-group-sm mt-1">
+                  <button class="btn btn-outline-primary view" data-id="${escapeAttr(d.id)}">View</button>
+                  <button class="btn btn-outline-danger del" data-id="${escapeAttr(d.id)}">Delete</button>
+                </div>
+              </div>
+            </div>
+          </li>`).join('')}
+      </ul>
+    </div>`;
+  container.querySelector('#search').addEventListener('input', (e) => { search = e.target.value; rerender(container); });
+  container.querySelector('#from').addEventListener('change', (e) => { from = e.target.value; rerender(container); });
+  container.querySelector('#to').addEventListener('change', (e) => { to = e.target.value; rerender(container); });
+  container.querySelectorAll('.view').forEach((btn) => {
+    btn.addEventListener('click', () => viewReceipt(all.find((d) => d.id === btn.dataset.id)));
+  });
+  container.querySelectorAll('.del').forEach((btn) => {
+    btn.addEventListener('click', () => confirmDelete(btn.dataset.id, container, all));
+  });
+}
+
+function rerender(container) { render(container); }
+
+async function viewReceipt(d) {
+  if (!d) return;
+  const settings = await getSettings();
+  const code = (d.id || '').replace(/-/g, '').slice(0, 8).toUpperCase();
+  const html = `
+    <div class="modal fade" id="receiptModal" tabindex="-1">
+      <div class="modal-dialog">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title">Receipt</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+          </div>
+          <div class="modal-body" id="receipt-body">
+            <div class="text-center mb-3">
+              <div class="fw-bold">${escapeHtml(settings.orgName || 'Donation Receipt')}</div>
+              ${settings.orgAddress ? `<div class="small text-muted">${escapeHtml(settings.orgAddress)}</div>` : ''}
+              <div class="small text-muted">${escapeHtml((d.createdAt || '').slice(0,10))}</div>
+            </div>
+            <table class="table table-sm">
+              <tr><th>Donor</th><td>${escapeHtml(d.donorName || 'Anonymous')}</td></tr>
+              <tr><th>Amount</th><td>${formatMoney(d.amount)}</td></tr>
+              <tr><th>Purpose</th><td>${escapeHtml(d.purpose || '')}</td></tr>
+              <tr><th>Mode</th><td>${escapeHtml(d.mode || '')}</td></tr>
+              <tr><th>Type</th><td>${escapeHtml(d.donationType || 'cash')}${d.item ? ' · ' + escapeHtml(d.item) + ' x' + escapeHtml(String(d.quantity || 1)) : ''}</td></tr>
+              <tr><th>Note</th><td>${escapeHtml(d.note || '')}</td></tr>
+              <tr><th>Receipt #</th><td>${escapeHtml(d.id)}</td></tr>
+              <tr><th>Verify code</th><td><code>${escapeHtml(code)}</code> <button class="btn btn-sm btn-outline-secondary ms-1" id="copy-code">Copy</button></td></tr>
+            </table>
+            ${d.photo ? `<div class="mt-2 text-center"><img src="${escapeAttr(d.photo)}" alt="slip" style="max-width:100%;border-radius:8px;"></div>` : ''}
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+            <button type="button" class="btn btn-outline-secondary" id="thermal-receipt">Thermal</button>
+            <button type="button" class="btn btn-primary" id="print-receipt">Print</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  showModal(html, () => {
+    document.getElementById('print-receipt').addEventListener('click', () => printReceipt(d, settings));
+    const th = document.getElementById('thermal-receipt');
+    if (th) th.addEventListener('click', () => thermalPrint(d, settings));
+    const cb = document.getElementById('copy-code');
+    if (cb) cb.addEventListener('click', () => {
+      navigator.clipboard && navigator.clipboard.writeText(code);
+      cb.textContent = 'Copied';
+    });
+  });
+}
+
+async function printReceipt(d, settings) {
+  settings = settings || await getSettings();
+  const w = window.open('', '_blank');
+  if (!w) return;
+  w.document.write(`<!DOCTYPE html><html><head><title>Receipt</title>
+    <style>
+      body{font-family:sans-serif;padding:20px;max-width:420px;margin:0 auto;}
+      table{border-collapse:collapse;width:100%;}
+      td,th{border:1px solid #ccc;padding:6px;text-align:left;}
+      h1{text-align:center;margin-bottom:4px;}
+      .org{text-align:center;color:#555;font-size:12px;}
+      @media print { body{padding:0;} }
+    </style>
+    </head><body>
+    <h1>${escapeHtml(settings.orgName || 'Donation Receipt')}</h1>
+    ${settings.orgAddress ? `<div class="org">${escapeHtml(settings.orgAddress)}</div>` : ''}
+    <p>Date: ${escapeHtml((d.createdAt||'').slice(0,10))}</p>
+    <table>
+      <tr><th>Donor</th><td>${escapeHtml(d.donorName||'Anonymous')}</td></tr>
+      <tr><th>Amount</th><td>${formatMoney(d.amount)}</td></tr>
+      <tr><th>Purpose</th><td>${escapeHtml(d.purpose||'')}</td></tr>
+      <tr><th>Mode</th><td>${escapeHtml(d.mode||'')}</td></tr>
+      <tr><th>Note</th><td>${escapeHtml(d.note||'')}</td></tr>
+      <tr><th>Receipt #</th><td>${escapeHtml(d.id)}</td></tr>
+    </table>
+    </body></html>`);
+  w.document.close();
+  w.focus();
+  w.print();
+}
+
+function confirmDelete(id, container, all) {
+  const d = (all || []).find((x) => x.id === id);
+  if (!d) return;
+  if (!confirm('Delete this donation?')) return;
+  deleteDonation(id).then(() => {
+    showUndoToast(d, container);
+  });
+}
+
+function showUndoToast(d, container) {
+  lastDeleted = d;
+  if (undoTimer) clearTimeout(undoTimer);
+  let t = document.getElementById('undo-toast');
+  if (!t) {
+    t = document.createElement('div');
+    t.id = 'undo-toast';
+    t.className = 'position-fixed bottom-0 start-50 translate-middle-x mb-5 p-2';
+    t.style.zIndex = '1080';
+    document.body.appendChild(t);
+  }
+  t.innerHTML = `<div class="alert alert-warning shadow d-flex align-items-center gap-2">Deleted. <button class="btn btn-sm btn-outline-dark" id="undo-del">Undo</button></div>`;
+  document.getElementById('undo-del').addEventListener('click', async () => {
+    if (lastDeleted) {
+      await saveDonation(lastDeleted);
+      lastDeleted = null;
+      t.innerHTML = '';
+      rerender(container);
+    }
+  });
+  undoTimer = setTimeout(() => {
+    lastDeleted = null;
+    if (t) t.innerHTML = '';
+  }, 5000);
+}
+
+async function thermalPrint(d, settings) {
+  settings = settings || await getSettings();
+  const lines = [];
+  const esc = (s) => String(s || '');
+  lines.push(esc(settings.orgName || 'Donation Receipt'));
+  if (settings.orgAddress) lines.push(esc(settings.orgAddress));
+  lines.push('Date: ' + (d.createdAt || '').slice(0, 10));
+  lines.push('Donor: ' + (d.donorName || 'Anonymous'));
+  lines.push('Amount: ' + formatMoney(d.amount));
+  lines.push('Purpose: ' + (d.purpose || ''));
+  lines.push('Mode: ' + (d.mode || ''));
+  lines.push('Receipt #: ' + d.id);
+  // Build ESC/POS bytes
+  const enc = new TextEncoder();
+  const parts = [];
+  parts.push(new Uint8Array([0x1b, 0x40])); // init
+  parts.push(new Uint8Array([0x1b, 0x61, 0x01])); // center
+  for (const l of lines) { parts.push(enc.encode(l + '\n')); }
+  parts.push(new Uint8Array([0x1d, 0x56, 0x00])); // cut
+  let len = 0; for (const p of parts) len += p.length;
+  const out = new Uint8Array(len);
+  let off = 0; for (const p of parts) { out.set(p, off); off += p.length; }
+  // Try Web Serial
+  if (navigator.serial) {
+    try {
+      const port = await navigator.serial.requestPort();
+      await port.open({ baudRate: 9600 });
+      const writer = port.writable.getWriter();
+      await writer.write(out);
+      writer.releaseLock();
+      await port.close();
+      alert('Sent to printer.');
+      return;
+    } catch (e) { /* fall through */ }
+  }
+  // Fallback: download
+  const blob = new Blob([out], { type: 'application/octet-stream' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'receipt.escpos';
+  document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function showModal(html, onShown) {
+  const active = document.activeElement;
+  if (active && active !== document.body && typeof active.blur === 'function' && active.closest && active.closest('.modal')) active.blur();
+  document.querySelectorAll('.modal').forEach((m) => { try { m.setAttribute('inert', ''); } catch (e) {} m.remove(); });
+  const wrap = document.createElement('div');
+  wrap.innerHTML = html;
+  document.body.appendChild(wrap.firstElementChild);
+  const el = document.getElementById(html.match(/id="([^"]+)"/)[1]);
+  const modal = new bootstrap.Modal(el);
+  el.addEventListener('hide.bs.modal', () => {
+    const a = document.activeElement;
+    if (a && el.contains(a) && typeof a.blur === 'function') a.blur();
+  });
+  el.addEventListener('shown.bs.modal', () => { if (onShown) onShown(); }, { once: true });
+  modal.show();
+}
+
+function escapeHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function escapeAttr(s) { return String(s).replace(/"/g,'&quot;'); }

@@ -1,0 +1,692 @@
+// Single data module wrapping localForage. Screens never touch localForage directly.
+
+const donationsStore = localforage.createInstance({ name: 'DonationPOS', storeName: 'donations' });
+const settingsStore = localforage.createInstance({ name: 'DonationPOS', storeName: 'settings' });
+const auditStore = localforage.createInstance({ name: 'DonationPOS', storeName: 'audit' });
+const pledgesStore = localforage.createInstance({ name: 'DonationPOS', storeName: 'pledges' });
+const campaignsStore = localforage.createInstance({ name: 'DonationPOS', storeName: 'campaigns' });
+const closesStore = localforage.createInstance({ name: 'DonationPOS', storeName: 'closes' });
+const shiftsStore = localforage.createInstance({ name: 'DonationPOS', storeName: 'shifts' });
+
+const DEFAULT_PURPOSES = ['General', 'Prasad', 'Construction', 'Maintenance', 'Festival', 'Other'];
+const SCHEMA_VERSION = 3;
+
+const listeners = [];
+export function onDataChange(cb) { if (typeof cb === 'function') listeners.push(cb); }
+function notify() { listeners.forEach((cb) => { try { cb(); } catch (e) { console.error(e); } }); }
+
+async function safeGet(store, key, fallback) {
+  try {
+    const v = await store.getItem(key);
+    return v == null ? fallback : v;
+  } catch (e) {
+    console.error('storage read failed', e);
+    return fallback;
+  }
+}
+
+// ---------- Audit log (tamper-evident hash chain) ----------
+async function getAuditRaw() { return await safeGet(auditStore, 'log', []); }
+export async function getAuditLog() {
+  const list = await getAuditRaw();
+  return Array.isArray(list) ? list : [];
+}
+async function lastAuditHash() {
+  const list = await getAuditLog();
+  return list.length ? list[list.length - 1].hash : 'GENESIS';
+}
+async function sha256Hex(str) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+export async function audit(action, detail = {}) {
+  const list = await getAuditLog();
+  const prev = list.length ? list[list.length - 1].hash : 'GENESIS';
+  const entry = {
+    id: newId(),
+    at: new Date().toISOString(),
+    action,
+    detail,
+    prev,
+  };
+  entry.hash = await sha256Hex(JSON.stringify({ prev: entry.prev, at: entry.at, action: entry.action, detail: entry.detail }));
+  list.push(entry);
+  await auditStore.setItem('log', list);
+  return entry;
+}
+export async function verifyAudit() {
+  const list = await getAuditLog();
+  let prev = 'GENESIS';
+  for (const e of list) {
+    if (e.prev !== prev) return { ok: false, reason: 'chain broken at ' + e.id };
+    const h = await sha256Hex(JSON.stringify({ prev: e.prev, at: e.at, action: e.action, detail: e.detail }));
+    if (h !== e.hash) return { ok: false, reason: 'hash mismatch at ' + e.id };
+    prev = e.hash;
+  }
+  return { ok: true, count: list.length };
+}
+
+// ---------- Donations ----------
+export async function getDonations() {
+  const list = await safeGet(donationsStore, 'list', []);
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const d of list) {
+    if (!d || typeof d !== 'object') continue;
+    if (typeof d.id !== 'string' || !d.id) continue;
+    if (!Number.isInteger(d.amount) || d.amount < 0) continue;
+    if (typeof d.createdAt !== 'string') continue;
+    out.push({
+      id: d.id,
+      amount: d.amount,
+      donorName: typeof d.donorName === 'string' ? d.donorName : '',
+      purpose: typeof d.purpose === 'string' ? d.purpose : 'General',
+      mode: typeof d.mode === 'string' ? (d.mode === 'upi' ? 'easypaisa' : d.mode) : 'cash',
+      note: typeof d.note === 'string' ? d.note : '',
+      createdAt: d.createdAt,
+      campaignId: typeof d.campaignId === 'string' ? d.campaignId : '',
+      photo: typeof d.photo === 'string' ? d.photo : '',
+      pledgeId: typeof d.pledgeId === 'string' ? d.pledgeId : '',
+      donationType: d.donationType === 'inkind' ? 'inkind' : 'cash',
+      item: typeof d.item === 'string' ? d.item : '',
+      quantity: Number.isFinite(d.quantity) ? d.quantity : 1,
+      chainPrev: typeof d.chainPrev === 'string' ? d.chainPrev : '',
+      chainHash: typeof d.chainHash === 'string' ? d.chainHash : '',
+    });
+  }
+  return out;
+}
+
+export async function saveDonation(donation) {
+  const list = await getDonations();
+  const idx = list.findIndex((d) => d.id === donation.id);
+  const isNew = idx < 0;
+  // tamper-evident chain: link to previous donation hash
+  if (idx >= 0) list[idx] = donation; else list.push(donation);
+  await recomputeDonationChain(list);
+  try { await donationsStore.setItem('list', list); } catch (e) { console.error(e); throw e; }
+  await audit(isNew ? 'donation.created' : 'donation.updated', { id: donation.id, amount: donation.amount, donor: donation.donorName, mode: donation.mode });
+  notify();
+  return donation;
+}
+
+export async function verifyDonations() {
+  const list = await getDonations();
+  let prev = 'GENESIS_DONATIONS';
+  for (const d of list) {
+    if ((d.chainPrev || '') !== prev) return { ok: false, reason: 'chain broken at ' + d.id };
+    const h = await sha256Hex(JSON.stringify({ prev: d.chainPrev || '', id: d.id, amount: d.amount, donor: d.donorName, purpose: d.purpose, mode: d.mode, createdAt: d.createdAt, campaignId: d.campaignId || '', donationType: d.donationType || 'cash', item: d.item || '' }));
+    if (h !== d.chainHash) return { ok: false, reason: 'hash mismatch at ' + d.id };
+    prev = d.chainHash || '';
+  }
+  return { ok: true, count: list.length };
+}
+
+async function recomputeDonationChain(list) {
+  let prev = 'GENESIS_DONATIONS';
+  for (const d of list) {
+    d.chainPrev = prev;
+    d.chainHash = await sha256Hex(JSON.stringify({ prev, id: d.id, amount: d.amount, donor: d.donorName, purpose: d.purpose, mode: d.mode, createdAt: d.createdAt, campaignId: d.campaignId || '', donationType: d.donationType || 'cash', item: d.item || '' }));
+    prev = d.chainHash;
+  }
+  return list;
+}
+
+export async function deleteDonation(id) {
+  const list = await getDonations();
+  const removed = list.find((d) => d.id === id);
+  const next = list.filter((d) => d.id !== id);
+  await donationsStore.setItem('list', await recomputeDonationChain(next));
+  await audit('donation.deleted', { id, amount: removed ? removed.amount : null, donor: removed ? removed.donorName : null });
+  notify();
+}
+
+export async function clearAll() {
+  await donationsStore.setItem('list', []);
+  await campaignsStore.setItem('list', []);
+  await pledgesStore.setItem('list', []);
+  await closesStore.setItem('list', []);
+  await shiftsStore.setItem('list', []);
+  const s = await getSettings();
+  await settingsStore.setItem('settings', { ...s, openingFloat: 0, lastBackupAt: null });
+  await audit('data.cleared', {});
+  notify();
+}
+
+// ---------- Settings ----------
+export async function getSettings() {
+  const raw = await safeGet(settingsStore, 'settings', null);
+  const base = raw && typeof raw === 'object' ? raw : {};
+  const s = {
+    theme: base.theme === 'light' || base.theme === 'dark' ? base.theme : null,
+    purposes: Array.isArray(base.purposes) && base.purposes.length ? base.purposes : DEFAULT_PURPOSES.slice(),
+    openingFloat: Number.isInteger(base.openingFloat) ? base.openingFloat : 0,
+    orgName: typeof base.orgName === 'string' ? base.orgName : '',
+    orgAddress: typeof base.orgAddress === 'string' ? base.orgAddress : '',
+    pin: await migratePin(base.pin),
+    roles: Array.isArray(base.roles) ? base.roles : [],
+    activeRole: typeof base.activeRole === 'string' ? base.activeRole : 'admin',
+    orgRegNo: typeof base.orgRegNo === 'string' ? base.orgRegNo : '',
+    taxExemptionNo: typeof base.taxExemptionNo === 'string' ? base.taxExemptionNo : '',
+    campaignsEnabled: base.campaignsEnabled !== false,
+    kioskMode: !!base.kioskMode,
+    lang: base.lang === 'ur' ? 'ur' : 'en',
+    lastBackupAt: typeof base.lastBackupAt === 'string' ? base.lastBackupAt : null,
+    schemaVersion: SCHEMA_VERSION,
+    backupScheduleDays: Number.isInteger(base.backupScheduleDays) ? base.backupScheduleDays : 7,
+  };
+  if (!raw || base.schemaVersion !== SCHEMA_VERSION || base.pin !== s.pin) {
+    try { await settingsStore.setItem('settings', s); } catch (e) { console.error(e); }
+  }
+  return s;
+}
+
+export async function updateSettings(patch) {
+  const s = await getSettings();
+  const next = { ...s, ...(patch || {}) };
+  if (!Array.isArray(next.purposes) || !next.purposes.length) next.purposes = DEFAULT_PURPOSES.slice();
+  if (!Number.isInteger(next.openingFloat)) next.openingFloat = 0;
+  if (next.pin != null) {
+    if (next.pin === '') {
+    } else if (/^\d{4,8}$/.test(next.pin)) {
+      next.pin = await hashPin(next.pin);
+    } else if (!/^[0-9a-f]{64}$/.test(next.pin)) {
+      next.pin = s.pin;
+    }
+  }
+  if (typeof next.orgName !== 'string') next.orgName = s.orgName;
+  if (typeof next.orgAddress !== 'string') next.orgAddress = s.orgAddress;
+  if (next.lang !== 'ur' && next.lang !== 'en') next.lang = s.lang || 'en';
+  next.schemaVersion = SCHEMA_VERSION;
+  await settingsStore.setItem('settings', next);
+  await audit('settings.updated', { keys: Object.keys(patch || {}) });
+  notify();
+  return next;
+}
+
+export async function hashPin(pin) {
+  if (!pin) return '';
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(pin)));
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function migratePin(raw) {
+  if (typeof raw !== 'string' || !raw) return '';
+  if (/^[0-9a-f]{64}$/.test(raw)) return raw;
+  if (/^\d{4,8}$/.test(raw)) return await hashPin(raw);
+  return '';
+}
+
+export function newId() {
+  if (crypto && crypto.randomUUID) return crypto.randomUUID();
+  return 'd_' + Date.now() + '_' + Math.random().toString(36).slice(2);
+}
+
+// ---------- Roles ----------
+export async function getRoles() {
+  const s = await getSettings();
+  return Array.isArray(s.roles) ? s.roles : [];
+}
+export async function saveRole(role) {
+  const s = await getSettings();
+  const roles = (s.roles || []).slice();
+  const idx = roles.findIndex((r) => r.name === role.name);
+  const hashed = { ...role, pin: await hashPin(role.pin) };
+  if (idx >= 0) roles[idx] = hashed; else roles.push(hashed);
+  await updateSettings({ roles });
+  await audit('role.saved', { name: role.name, role: role.role });
+}
+export async function deleteRole(name) {
+  const s = await getSettings();
+  await updateSettings({ roles: (s.roles || []).filter((r) => r.name !== name) });
+  await audit('role.deleted', { name });
+}
+export async function verifyRolePin(name, pin) {
+  const roles = await getRoles();
+  const r = roles.find((x) => x.name === name);
+  if (!r) return false;
+  return r.pin === (await hashPin(pin));
+}
+
+// ---------- Campaigns ----------
+export async function getCampaigns() {
+  const list = await safeGet(campaignsStore, 'list', []);
+  return Array.isArray(list) ? list : [];
+}
+export async function saveCampaign(c) {
+  const list = await getCampaigns();
+  const idx = list.findIndex((x) => x.id === c.id);
+  if (idx >= 0) list[idx] = c; else list.push(c);
+  await campaignsStore.setItem('list', list);
+  await audit('campaign.saved', { id: c.id, name: c.name });
+  notify();
+}
+export async function deleteCampaign(id) {
+  const list = await getCampaigns();
+  await campaignsStore.setItem('list', list.filter((c) => c.id !== id));
+  await audit('campaign.deleted', { id });
+  notify();
+}
+
+// ---------- Pledges (recurring) ----------
+export async function getPledges() {
+  const list = await safeGet(pledgesStore, 'list', []);
+  return Array.isArray(list) ? list : [];
+}
+export async function savePledge(p) {
+  const list = await getPledges();
+  const idx = list.findIndex((x) => x.id === p.id);
+  if (idx >= 0) list[idx] = p; else list.push(p);
+  await pledgesStore.setItem('list', list);
+  await audit('pledge.saved', { id: p.id, donor: p.donorName, amount: p.amount });
+  notify();
+}
+export async function deletePledge(id) {
+  const list = await getPledges();
+  await pledgesStore.setItem('list', list.filter((p) => p.id !== id));
+  await audit('pledge.deleted', { id });
+  notify();
+}
+export function duePledges(pledges) {
+  const today = new Date().toISOString().slice(0, 10);
+  return (pledges || []).filter((p) => p.active !== false && (!p.nextDue || p.nextDue <= today));
+}
+
+// ---------- End-of-day closes ----------
+export async function getCloses() {
+  const list = await safeGet(closesStore, 'list', []);
+  return Array.isArray(list) ? list : [];
+}
+export async function saveClose(c) {
+  const list = await getCloses();
+  list.push(c);
+  await closesStore.setItem('list', list);
+  await audit('day.closed', { date: c.date, variance: c.variance });
+  notify();
+}
+
+// ---------- Backup ----------
+export async function exportBackup() {
+  const donations = await getDonations();
+  const settings = await getSettings();
+  const backup = {
+    version: SCHEMA_VERSION,
+    exportedAt: new Date().toISOString(),
+    donations,
+    settings: {
+      theme: settings.theme,
+      purposes: settings.purposes,
+      openingFloat: settings.openingFloat,
+      orgName: settings.orgName,
+      orgAddress: settings.orgAddress,
+      orgRegNo: settings.orgRegNo,
+      taxExemptionNo: settings.taxExemptionNo,
+      campaignsEnabled: settings.campaignsEnabled,
+      kioskMode: settings.kioskMode,
+      lang: settings.lang,
+    },
+    campaigns: await getCampaigns(),
+    pledges: await getPledges(),
+  };
+  await updateSettings({ lastBackupAt: backup.exportedAt });
+  return backup;
+}
+
+export function validateBackup(obj) {
+  if (!obj || typeof obj !== 'object') return { ok: false, error: 'Not an object' };
+  if (!Array.isArray(obj.donations)) return { ok: false, error: 'donations must be an array' };
+  for (const d of obj.donations) {
+    if (!d || typeof d !== 'object') return { ok: false, error: 'invalid donation record' };
+    if (typeof d.id !== 'string' || !d.id) return { ok: false, error: 'donation missing id' };
+    if (!Number.isInteger(d.amount)) return { ok: false, error: 'amount must be integer paise' };
+    if (d.amount < 0) return { ok: false, error: 'negative amount' };
+    if (typeof d.createdAt !== 'string') return { ok: false, error: 'missing createdAt' };
+    if (typeof d.purpose !== 'string') return { ok: false, error: 'missing purpose' };
+    if (typeof d.mode !== 'string') return { ok: false, error: 'missing mode' };
+  }
+  if (obj.settings && typeof obj.settings !== 'object') return { ok: false, error: 'invalid settings' };
+  return { ok: true };
+}
+
+export async function applyBackup(obj, mode = 'replace') {
+  const v = validateBackup(obj);
+  if (!v.ok) throw new Error(v.error);
+  if (mode === 'merge') {
+    const current = await getDonations();
+    const byId = new Map(current.map((d) => [d.id, d]));
+    for (const d of obj.donations) byId.set(d.id, d);
+    await donationsStore.setItem('list', Array.from(byId.values()));
+  } else {
+    await donationsStore.setItem('list', obj.donations.slice());
+  }
+  if (obj.settings) {
+    const s = await getSettings();
+    await updateSettings({
+      theme: obj.settings.theme != null ? obj.settings.theme : s.theme,
+      purposes: Array.isArray(obj.settings.purposes) && obj.settings.purposes.length ? obj.settings.purposes : s.purposes,
+      openingFloat: Number.isInteger(obj.settings.openingFloat) ? obj.settings.openingFloat : s.openingFloat,
+      orgName: typeof obj.settings.orgName === 'string' ? obj.settings.orgName : s.orgName,
+      orgAddress: typeof obj.settings.orgAddress === 'string' ? obj.settings.orgAddress : s.orgAddress,
+      orgRegNo: typeof obj.settings.orgRegNo === 'string' ? obj.settings.orgRegNo : s.orgRegNo,
+      taxExemptionNo: typeof obj.settings.taxExemptionNo === 'string' ? obj.settings.taxExemptionNo : s.taxExemptionNo,
+    });
+  }
+  if (Array.isArray(obj.campaigns)) {
+    await campaignsStore.setItem('list', mode === 'merge' ? mergeById(await getCampaigns(), obj.campaigns) : obj.campaigns.slice());
+  }
+  if (Array.isArray(obj.pledges)) {
+    await pledgesStore.setItem('list', mode === 'merge' ? mergeById(await getPledges(), obj.pledges) : obj.pledges.slice());
+  }
+  await updateSettings({ lastBackupAt: new Date().toISOString() });
+  await audit('backup.applied', { mode, donations: obj.donations.length });
+  notify();
+}
+
+function mergeById(current, incoming) {
+  const byId = new Map(current.map((x) => [x.id, x]));
+  for (const x of incoming) byId.set(x.id, x);
+  return Array.from(byId.values());
+}
+
+// ---------- Encryption ----------
+function toB64(buf) { return btoa(String.fromCharCode(...new Uint8Array(buf))); }
+function fromB64(s) { const bin = atob(s); const out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out; }
+
+export async function encryptBackup(obj, passphrase) {
+  if (!passphrase) throw new Error('passphrase required');
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const keyMat = await crypto.subtle.importKey('raw', new TextEncoder().encode(passphrase), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' }, keyMat, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(obj)));
+  return { encrypted: true, salt: toB64(salt), iv: toB64(iv), data: toB64(ct) };
+}
+
+export async function decryptBackup(payload, passphrase) {
+  if (!payload || !payload.encrypted) return payload;
+  if (!passphrase) throw new Error('passphrase required');
+  const salt = fromB64(payload.salt);
+  const iv = fromB64(payload.iv);
+  const ct = fromB64(payload.data);
+  const keyMat = await crypto.subtle.importKey('raw', new TextEncoder().encode(passphrase), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' }, keyMat, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+
+// ---------- Aggregates ----------
+export function aggregateDonors(donations, query = '') {
+  const map = new Map();
+  const q = (query || '').trim().toLowerCase();
+  for (const d of donations) {
+    const name = (d.donorName || '').trim();
+    if (q && !name.toLowerCase().includes(q) && !(d.purpose || '').toLowerCase().includes(q) && !(d.campaignId || '').toLowerCase().includes(q)) continue;
+    const key = name.toLowerCase() || '__anon__';
+    if (!map.has(key)) map.set(key, { name: name || 'Anonymous', key, total: 0, count: 0, donations: [] });
+    const agg = map.get(key);
+    agg.total += d.amount;
+    agg.count += 1;
+    agg.donations.push(d);
+    if (name && agg.name === 'Anonymous') agg.name = name;
+  }
+  return Array.from(map.values()).sort((a, b) => b.total - a.total);
+}
+
+export function totalsByMode(donations) {
+  const out = { cash: 0, easypaisa: 0, cheque: 0 };
+  for (const d of donations) {
+    if (out[d.mode] != null) out[d.mode] += d.amount; else out[d.mode] = (out[d.mode] || 0) + d.amount;
+  }
+  return out;
+}
+
+export function isBackupStale(settings) {
+  if (!settings || !settings.lastBackupAt) return true;
+  const t = Date.parse(settings.lastBackupAt);
+  if (Number.isNaN(t)) return true;
+  const days = (settings && settings.backupScheduleDays) || 7;
+  return Date.now() - t > days * 24 * 60 * 60 * 1000;
+}
+
+// ---------- Anomaly detection ----------
+export function detectAnomalies(donation, recent) {
+  const flags = [];
+  const amt = donation.amount;
+  if (amt >= 10000000) flags.push('Large amount (>= 100,000)');
+  const sameRecent = (recent || []).filter((d) => d.id !== donation.id && d.donorName === donation.donorName && d.amount === amt);
+  if (sameRecent.length > 0) flags.push('Duplicate amount by same donor recently');
+  const last5min = (recent || []).filter((d) => d.id !== donation.id && Math.abs(new Date(d.createdAt) - new Date(donation.createdAt)) < 5 * 60 * 1000);
+  if (last5min.length >= 3) flags.push('Rapid successive donations');
+  return flags;
+}
+
+// ---------- Donor dedup ----------
+export function donorSimilarity(a, b) {
+  const na = (a || '').trim().toLowerCase();
+  const nb = (b || '').trim().toLowerCase();
+  if (!na || !nb) return 0;
+  if (na === nb) return 1;
+  // simple token overlap
+  const ta = new Set(na.split(/\s+/));
+  const tb = new Set(nb.split(/\s+/));
+  let inter = 0;
+  for (const t of ta) if (tb.has(t)) inter++;
+  return inter / Math.max(ta.size, tb.size);
+}
+export async function mergeDonors(keepName, mergeName) {
+  const donations = await getDonations();
+  let changed = 0;
+  for (const d of donations) {
+    if ((d.donorName || '').trim().toLowerCase() === (mergeName || '').trim().toLowerCase()) {
+      d.donorName = keepName;
+      await saveDonation(d);
+      changed++;
+    }
+  }
+  await audit('donor.merged', { keep: keepName, merged: mergeName, count: changed });
+  return changed;
+}
+
+// ---------- Denominations ----------
+export const DENOMS = [500000, 100000, 50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50, 20, 10, 5, 2, 1];
+export function denomTotal(counts) {
+  let t = 0;
+  for (const d of DENOMS) t += d * (counts[d] || 0);
+  return t;
+}
+
+// ---------- CSV import ----------
+export function parseCSV(text) {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim() !== '');
+  if (!lines.length) return [];
+  const header = splitCSVLine(lines[0]).map((h) => h.trim().toLowerCase());
+  const out = [];
+  for (let i = 1; i < lines.length; i++) {
+    const cols = splitCSVLine(lines[i]);
+    const row = {};
+    header.forEach((h, idx) => { row[h] = cols[idx] != null ? cols[idx] : ''; });
+    out.push(row);
+  }
+  return out;
+}
+function splitCSVLine(line) {
+  const out = [];
+  let cur = '';
+  let inQ = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQ) {
+      if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+      else if (ch === '"') inQ = false;
+      else cur += ch;
+    } else {
+      if (ch === '"') inQ = true;
+      else if (ch === ',') { out.push(cur); cur = ''; }
+      else cur += ch;
+    }
+  }
+  out.push(cur);
+  return out;
+}
+export async function importDonationsFromRows(rows) {
+  const list = await getDonations();
+  const byId = new Map(list.map((d) => [d.id, d]));
+  let added = 0, updated = 0;
+  for (const r of rows) {
+    const id = r.id && r.id.trim() ? r.id.trim() : newId();
+    const amount = Number.isInteger(Number(r.amount_paise)) ? Number(r.amount_paise) : (r.amount ? Math.round(parseFloat(r.amount) * 100) : null);
+    if (!Number.isInteger(amount) || amount < 0) continue;
+    const d = {
+      id,
+      amount,
+      donorName: r.donor || r.donorname || r.donor_name || '',
+      purpose: r.purpose || 'General',
+      mode: (r.mode || 'cash').toLowerCase(),
+      note: r.note || '',
+      createdAt: r.date ? new Date(r.date).toISOString() : new Date().toISOString(),
+      campaignId: r.campaign || r.campaignid || '',
+      photo: '',
+      pledgeId: '',
+    };
+    if (byId.has(id)) { byId.set(id, d); updated++; } else { byId.set(id, d); added++; }
+  }
+  await donationsStore.setItem('list', Array.from(byId.values()));
+  await audit('import.csv', { added, updated });
+  notify();
+  return { added, updated };
+}
+
+// ---------- Statement reconciliation ----------
+export function reconcileSettlements(rows, donations) {
+  const remaining = (donations || []).slice();
+  const matched = [];
+  const unmatchedSettlements = [];
+  for (const r of rows || []) {
+    const amt = Number.isInteger(Number(r.amount_paise)) ? Number(r.amount_paise) : (r.amount ? Math.round(parseFloat(r.amount) * 100) : null);
+    const date = r.date ? String(r.date).slice(0, 10) : '';
+    const idx = remaining.findIndex((d) => {
+      if (!Number.isInteger(amt) || d.amount !== amt) return false;
+      if (!date) return true;
+      const dd = (d.createdAt || '').slice(0, 10);
+      return Math.abs(new Date(dd) - new Date(date)) <= 3 * 24 * 60 * 60 * 1000;
+    });
+    if (idx >= 0) { matched.push({ donation: remaining[idx], settlement: r }); remaining.splice(idx, 1); }
+    else unmatchedSettlements.push(r);
+  }
+  return { matched, unmatchedSettlements, unmatchedDonations: remaining };
+}
+
+// ---------- Shifts ----------
+const shiftsKey = 'list';
+export async function getShifts() {
+  const list = await safeGet(shiftsStore, shiftsKey, []);
+  return Array.isArray(list) ? list : [];
+}
+export async function startShift(cashier) {
+  const list = await getShifts();
+  const s = { id: newId(), cashier: cashier || 'cashier', startedAt: new Date().toISOString(), endedAt: null, counted: null, variance: null };
+  list.push(s);
+  await shiftsStore.setItem(shiftsKey, list);
+  await audit('shift.started', { id: s.id, cashier: s.cashier });
+  notify();
+  return s;
+}
+export async function endShift(id, counted) {
+  const list = await getShifts();
+  const idx = list.findIndex((s) => s.id === id);
+  if (idx < 0) return null;
+  const donations = await getDonations();
+  const start = new Date(list[idx].startedAt);
+  const inShift = donations.filter((d) => new Date(d.createdAt) >= start);
+  const expected = inShift.reduce((a, d) => a + d.amount, 0) + (await getSettings()).openingFloat;
+  list[idx].endedAt = new Date().toISOString();
+  list[idx].counted = Number.isInteger(counted) ? counted : 0;
+  list[idx].variance = list[idx].counted - expected;
+  await shiftsStore.setItem(shiftsKey, list);
+  await audit('shift.ended', { id, variance: list[idx].variance });
+  notify();
+  return list[idx];
+}
+
+// ---------- Recurring pledge collection ----------
+export async function collectPledge(pledge, amount, mode) {
+  if (!pledge) return null;
+  const d = {
+    id: newId(),
+    amount: Number.isInteger(amount) ? amount : pledge.amount,
+    donorName: pledge.donorName || '',
+    purpose: pledge.purpose || 'General',
+    mode: mode || 'cash',
+    note: 'Pledge collection',
+    createdAt: new Date().toISOString(),
+    campaignId: pledge.campaignId || '',
+    photo: '',
+    pledgeId: pledge.id,
+    donationType: 'cash',
+    item: '',
+    quantity: 1,
+  };
+  await saveDonation(d);
+  // advance nextDue by one month
+  const next = new Date(pledge.nextDue || new Date());
+  next.setMonth(next.getMonth() + 1);
+  await savePledge({ ...pledge, nextDue: next.toISOString().slice(0, 10), lastCollectedAt: new Date().toISOString() });
+  return d;
+}
+
+// ---------- Sample data ----------
+export async function loadSampleData() {
+  const existing = await getDonations();
+  const ids = new Set(existing.map((d) => d.id));
+  const samples = makeSampleDonations();
+  let added = 0;
+  const list = existing.slice();
+  for (const s of samples) {
+    if (ids.has(s.id)) continue;
+    list.push(s);
+    added++;
+  }
+  await donationsStore.setItem('list', await recomputeDonationChain(list));
+  // ensure a sample campaign referenced by donations exists
+  const campaigns = await getCampaigns();
+  if (!campaigns.some((c) => c.id === 'camp-1')) {
+    await saveCampaign({ id: 'camp-1', name: 'Mosque Construction', target: 1000000 });
+  }
+  // ensure a sample recurring pledge exists
+  const pledges = await getPledges();
+  if (!pledges.some((p) => p.id === 'pledge-1')) {
+    await savePledge({ id: 'pledge-1', donorName: 'Fatima Ali', amount: 100000, purpose: 'Construction', nextDue: new Date().toISOString().slice(0, 10), active: true });
+  }
+  await audit('sample.loaded', { added });
+  notify();
+  return added;
+}
+
+function makeSampleDonations() {
+  const now = Date.now();
+  const day = 24 * 60 * 60 * 1000;
+  const mk = (i, daysAgo, amount, donor, purpose, mode, note, campaignId = '') => ({
+    id: 'sample-' + i,
+    amount,
+    donorName: donor,
+    purpose,
+    mode,
+    note,
+    campaignId,
+    photo: '',
+    pledgeId: '',
+    createdAt: new Date(now - daysAgo * day + i * 3600000).toISOString(),
+  });
+  return [
+    mk(1, 0, 50000, 'Ahmed Khan', 'General', 'cash', ''),
+    mk(2, 0, 100000, 'Fatima Ali', 'Construction', 'easypaisa', 'Monthly', 'camp-1'),
+    mk(3, 1, 25000, 'Hassan Raza', 'Prasad', 'cash', ''),
+    mk(4, 1, 200000, 'Ayesha Siddiqui', 'Festival', 'cheque', 'Eid donation'),
+    mk(5, 2, 15000, 'Bilal Ahmed', 'Maintenance', 'cash', ''),
+    mk(6, 2, 75000, 'Zara Malik', 'General', 'easypaisa', ''),
+    mk(7, 3, 500000, 'Omar Farooq', 'Construction', 'cheque', 'Large gift', 'camp-1'),
+    mk(8, 4, 30000, 'Sana Tariq', 'Prasad', 'cash', ''),
+    mk(9, 5, 45000, 'Usman Qureshi', 'Festival', 'easypaisa', ''),
+    mk(10, 6, 120000, 'Maryam Nawaz', 'General', 'cash', 'Weekly'),
+  ];
+}

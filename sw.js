@@ -1,0 +1,67 @@
+const VERSION = '1.0.23';
+const CACHE_NAME = 'donation-pos-' + VERSION;
+const SHELL_ASSETS = [
+  './',
+  './index.html',
+  './manifest.json',
+  './assets/css/styles.css',
+  './assets/icons/icon.svg',
+  './assets/icons/icon-192.png',
+  './assets/icons/icon-512.png',
+  './js/app.js',
+  './js/data.js',
+  './js/format.js',
+  './js/screens/home.js',
+  './js/screens/donate.js',
+  './js/screens/receipts.js',
+  './js/screens/donors.js',
+  './js/screens/till.js',
+  './js/screens/reports.js',
+  './js/screens/settings.js',
+  'https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css',
+  'https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js',
+  'https://cdn.jsdelivr.net/npm/localforage@1.10.0/dist/localforage.min.js',
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    await Promise.all(SHELL_ASSETS.map(async (url) => {
+      try {
+        const res = await fetch(new Request(url, { cache: 'reload' }));
+        if (res && res.status === 200) await cache.put(url, res);
+      } catch (e) { /* ignore individual failures */ }
+    }));
+  })());
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)));
+    await self.clients.claim();
+  })());
+});
+
+self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET') return;
+  event.respondWith((async () => {
+    const cached = await caches.match(event.request);
+    if (cached) return cached;
+    try {
+      const res = await fetch(event.request);
+      if (res && res.status === 200 && (res.type === 'basic' || res.type === 'cors')) {
+        const copy = res.clone();
+        caches.open(CACHE_NAME).then((c) => c.put(event.request, copy)).catch(() => {});
+      }
+      return res;
+    } catch (e) {
+      return new Response('Offline', {
+        status: 503,
+        statusText: 'Service Unavailable',
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      });
+    }
+  })());
+});
