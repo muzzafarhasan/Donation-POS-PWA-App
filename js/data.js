@@ -103,8 +103,13 @@ export async function getDonations() {
   }
   const tombstones = await getTombstones();
   if (tombstones.length) {
-    const deleted = new Set(tombstones.map((t) => t.id));
-    return out.filter((d) => !deleted.has(d.id));
+    const tombById = new Map(tombstones.map((t) => [t.id, t]));
+    return out.filter((d) => {
+      const t = tombById.get(d.id);
+      if (!t) return true;
+      // a donation that is strictly newer than the tombstone is still live
+      return compareVersion(recordVersion(d), recordVersion(t)) > 0;
+    });
   }
   return out;
 }
@@ -117,7 +122,8 @@ export async function saveDonation(donation, opts = {}) {
   const next = { ...donation };
   if (!opts.remote) {
     next.updatedAt = new Date().toISOString();
-    next.rev = Math.max(existing && existing.rev || 0, next.rev || 0) + 1;
+    const tomb = (await getTombstones()).find((t) => t.id === next.id);
+    next.rev = Math.max(existing && existing.rev || 0, tomb && tomb.rev || 0, next.rev || 0) + 1;
   } else {
     next.updatedAt = next.updatedAt || new Date().toISOString();
     next.rev = Number.isInteger(next.rev) ? next.rev : 0;
@@ -158,9 +164,11 @@ export async function deleteDonation(id) {
   const list = await getDonations();
   const removed = list.find((d) => d.id === id);
   const next = list.filter((d) => d.id !== id);
+  const priorTomb = (await getTombstones()).find((t) => t.id === id);
+  const rev = Math.max(removed && removed.rev || 0, priorTomb && priorTomb.rev || 0) + 1;
   await donationsStore.setItem('list', await recomputeDonationChain(next));
-  await addTombstone(id);
-  await audit('donation.deleted', { id, amount: removed ? removed.amount : null, donor: removed ? removed.donorName : null });
+  await addTombstone(id, null, rev);
+  await audit('donation.deleted', { id, amount: removed ? removed.amount : null, donor: removed ? removed.donorName : null, rev });
   notify();
 }
 
@@ -169,12 +177,26 @@ export async function getTombstones() {
   const list = await safeGet(tombstonesStore, 'list', []);
   return Array.isArray(list) ? list : [];
 }
-async function addTombstone(id, at) {
+async function addTombstone(id, at, rev) {
   const list = await getTombstones();
   const idx = list.findIndex((t) => t.id === id);
-  const tomb = { id, deletedAt: at || new Date().toISOString() };
+  const deletedAt = at || new Date().toISOString();
+  const tomb = { id, deletedAt, updatedAt: deletedAt, rev: Number.isInteger(rev) ? rev : 1 };
   if (idx >= 0) list[idx] = tomb; else list.push(tomb);
   await tombstonesStore.setItem('list', list);
+}
+
+function recordVersion(x) {
+  return {
+    rev: Number.isInteger(x && x.rev) ? x.rev : 0,
+    at: Date.parse((x && (x.updatedAt || x.deletedAt || x.createdAt)) || 0) || 0,
+  };
+}
+
+function compareVersion(a, b) {
+  if (a.rev !== b.rev) return a.rev - b.rev;
+  if (a.at !== b.at) return a.at - b.at;
+  return 0;
 }
 async function removeTombstone(id) {
   const list = await getTombstones();
@@ -182,36 +204,52 @@ async function removeTombstone(id) {
   if (next.length !== list.length) await tombstonesStore.setItem('list', next);
 }
 
-// Last-writer-wins merge with tombstones: higher rev wins, then newer updatedAt,
-// then lexical id for deterministic convergence across devices.
-export function mergeDonationSets(current, incoming, tombstones) {
+// Last-writer-wins merge across donations and tombstones. A record's revision
+// (then timestamp) decides the winner, so an older tombstone cannot hide a
+// newer edit and a stale donation cannot resurrect a newer delete.
+export function resolveCrdtMerge(current, incoming, tombstones) {
   const byId = new Map();
   for (const d of current || []) byId.set(d.id, d);
   for (const d of incoming || []) {
     const c = byId.get(d.id);
     if (!c) { byId.set(d.id, d); continue; }
-    const cr = c.rev || 0, dr = d.rev || 0;
-    if (dr > cr) byId.set(d.id, d);
-    else if (dr === cr) {
-      const ct = Date.parse(c.updatedAt || c.createdAt || 0) || 0;
-      const dt = Date.parse(d.updatedAt || d.createdAt || 0) || 0;
-      if (dt > ct || (dt === ct && String(d.id) > String(c.id))) byId.set(d.id, d);
-    }
+    const cmp = compareVersion(recordVersion(d), recordVersion(c));
+    if (cmp > 0 || (cmp === 0 && String(d.id) > String(c.id))) byId.set(d.id, d);
   }
-  const deleted = new Set((tombstones || []).map((t) => t.id));
-  return Array.from(byId.values()).filter((d) => !deleted.has(d.id));
+  const tombById = new Map();
+  for (const t of tombstones || []) {
+    const cur = tombById.get(t.id);
+    if (!cur || compareVersion(recordVersion(t), recordVersion(cur)) > 0) tombById.set(t.id, t);
+  }
+  const survivingTombs = [];
+  for (const [id, tomb] of tombById) {
+    const donation = byId.get(id);
+    if (!donation) { survivingTombs.push(tomb); continue; }
+    const cmp = compareVersion(recordVersion(tomb), recordVersion(donation));
+    if (cmp >= 0) {
+      // delete wins on newer revision, or exactly tied (deletion is conservative)
+      byId.delete(id);
+      survivingTombs.push(tomb);
+    }
+    // donation newer: drop the tombstone so a later merge cannot re-delete it
+  }
+  return { donations: Array.from(byId.values()), tombstones: survivingTombs };
+}
+
+export function mergeDonationSets(current, incoming, tombstones) {
+  return resolveCrdtMerge(current, incoming, tombstones).donations;
 }
 
 export async function mergeRemoteDonations(incoming, tombstones) {
   const current = await getDonations();
   const localTombs = await getTombstones();
   const allTombs = mergeTombstones(localTombs, Array.isArray(tombstones) ? tombstones : []);
-  const merged = mergeDonationSets(current, incoming || [], allTombs);
-  await donationsStore.setItem('list', await recomputeDonationChain(merged));
-  await tombstonesStore.setItem('list', allTombs);
-  await audit('donations.merged', { incoming: (incoming || []).length, tombstones: allTombs.length });
+  const resolved = resolveCrdtMerge(current, incoming || [], allTombs);
+  await donationsStore.setItem('list', await recomputeDonationChain(resolved.donations));
+  await tombstonesStore.setItem('list', resolved.tombstones);
+  await audit('donations.merged', { incoming: (incoming || []).length, tombstones: resolved.tombstones.length });
   notify();
-  return merged.length;
+  return resolved.donations.length;
 }
 
 function mergeTombstones(a, b) {
@@ -219,7 +257,7 @@ function mergeTombstones(a, b) {
   for (const t of a) m.set(t.id, t);
   for (const t of b) {
     const cur = m.get(t.id);
-    if (!cur || String(t.deletedAt || '') > String(cur.deletedAt || '')) m.set(t.id, t);
+    if (!cur || compareVersion(recordVersion(t), recordVersion(cur)) > 0) m.set(t.id, t);
   }
   return Array.from(m.values());
 }

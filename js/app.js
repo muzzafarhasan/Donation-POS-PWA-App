@@ -3,7 +3,7 @@ import * as i18n from './i18n.js';
 import { getSettings, updateSettings, hashPin } from './data.js';
 import * as format from './format.js';
 
-export const VERSION = '1.1.5';
+export const VERSION = '1.1.6';
 
 const routes = new Map();
 let currentCleanup = null;
