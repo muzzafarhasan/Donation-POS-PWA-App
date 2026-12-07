@@ -3,7 +3,7 @@ import * as i18n from './i18n.js';
 import { getSettings, updateSettings, hashPin } from './data.js';
 import * as format from './format.js';
 
-export const VERSION = '1.0.32';
+export const VERSION = '1.1.5';
 
 const routes = new Map();
 let currentCleanup = null;
@@ -120,6 +120,34 @@ export async function toggleTheme() {
   document.documentElement.setAttribute('data-theme', next);
 }
 
+function b64urlToBuf(s) {
+  const b = (s || '').replace(/-/g, '+').replace(/_/g, '/');
+  const bin = atob(b + '='.repeat((4 - b.length % 4) % 4));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out.buffer;
+}
+
+function hasBiometric() {
+  try { return !!localStorage.getItem('dp_bio_cred'); } catch (e) { return false; }
+}
+
+async function biometricUnlock() {
+  const raw = localStorage.getItem('dp_bio_cred');
+  if (!raw) return false;
+  try {
+    let id = raw;
+    try { id = JSON.parse(raw); } catch (e) {}
+    await navigator.credentials.get({ publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      allowCredentials: [{ id: b64urlToBuf(id), type: 'public-key' }],
+      timeout: 60000,
+      userVerification: 'preferred',
+    } });
+    return true;
+  } catch (e) { return false; }
+}
+
 function showPinLock(pin) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
@@ -131,6 +159,7 @@ function showPinLock(pin) {
         <input type="password" inputmode="numeric" class="form-control form-control-lg text-center" id="pin-input" autocomplete="off">
         <div class="text-danger small mt-2 text-center" id="pin-err"></div>
         <button class="btn btn-primary w-100 mt-3" id="pin-ok">Unlock</button>
+        ${hasBiometric() ? '<button class="btn btn-outline-secondary w-100 mt-2" id="pin-bio">Unlock with biometrics</button>' : ''}
       </div>`;
     document.body.appendChild(overlay);
     const input = overlay.querySelector('#pin-input');
@@ -150,6 +179,12 @@ function showPinLock(pin) {
     };
     ok.addEventListener('click', tryUnlock);
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') tryUnlock(); });
+    const bio = overlay.querySelector('#pin-bio');
+    if (bio) bio.addEventListener('click', async () => {
+      const good = await biometricUnlock();
+      if (good) { sessionStorage.setItem('dp_unlocked', '1'); overlay.remove(); resolve(); }
+      else { err.textContent = i18n.tr('Biometric unlock failed.'); }
+    });
     setTimeout(() => input.focus(), 50);
   });
 }
@@ -206,6 +241,27 @@ document.addEventListener('show.bs.modal', (e) => {
     try { modal.removeAttribute('inert'); } catch (err) {}
   }
 }, true);
+let autoLockTimer = null;
+function startAutoLock(settings) {
+  if (autoLockTimer) clearInterval(autoLockTimer);
+  const minutes = Number.isInteger(settings.autoLockMinutes) ? settings.autoLockMinutes : 5;
+  if (minutes <= 0) return;
+  let last = Date.now();
+  const bump = () => { last = Date.now(); };
+  ['pointerdown', 'keydown', 'touchstart', 'visibilitychange'].forEach((ev) => {
+    document.addEventListener(ev, bump, { passive: true });
+  });
+  autoLockTimer = setInterval(async () => {
+    if (Date.now() - last < minutes * 60 * 1000) return;
+    last = Date.now();
+    if (!sessionStorage.getItem('dp_unlocked')) return;
+    const s = await getSettings();
+    if (!s.pin && !hasBiometric()) return;
+    sessionStorage.removeItem('dp_unlocked');
+    await showPinLock(s.pin || '');
+  }, 15000);
+}
+
 window.addEventListener('DOMContentLoaded', async () => {
   await applyStoredTheme();
   try {
@@ -215,12 +271,13 @@ window.addEventListener('DOMContentLoaded', async () => {
     document.documentElement.lang = s.lang === 'ur' ? 'ur' : 'en';
   } catch (e) {}
   try { const s = await getSettings(); if (s.kioskMode) document.body.classList.add('kiosk'); } catch (e) {}
-  // PIN lock
+  // PIN lock + auto-lock
   try {
     const s = await getSettings();
-    if (s.pin && sessionStorage.getItem('dp_unlocked') !== '1') {
+    if ((s.pin || hasBiometric()) && sessionStorage.getItem('dp_unlocked') !== '1') {
       await showPinLock(s.pin);
     }
+    startAutoLock(s);
   } catch (e) { console.error(e); }
   const nav = document.getElementById('app-nav');
   if (nav) {

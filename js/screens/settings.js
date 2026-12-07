@@ -1,4 +1,4 @@
-import { getDonations, getSettings, exportBackup, validateBackup, applyBackup, clearAll, updateSettings, encryptBackup, decryptBackup, loadSampleData, getCampaigns, saveCampaign, deleteCampaign, getPledges, savePledge, deletePledge, collectPledge, getRoles, saveRole, deleteRole, verifyAudit, verifyDonations, importDonationsFromRows, parseCSV, reconcileSettlements, getShifts, startShift, endShift, getExpenses, saveExpense, deleteExpense, getInventory, adjustInventory, getBranches, saveBranches } from '../data.js';
+import { getDonations, getSettings, exportBackup, validateBackup, applyBackup, clearAll, updateSettings, encryptBackup, decryptBackup, loadSampleData, getCampaigns, saveCampaign, deleteCampaign, getPledges, savePledge, deletePledge, collectPledge, skipPledge, togglePledge, getRoles, saveRole, deleteRole, verifyAudit, verifyDonations, importDonationsFromRows, parseCSV, reconcileSettlements, getShifts, startShift, endShift, getExpenses, saveExpense, deleteExpense, getInventory, adjustInventory, getBranches, saveBranches } from '../data.js';
 import { formatMoney } from '../format.js';
 import { isBackupStale } from '../data.js';
 import * as cloudBackup from '../cloudBackup.js';
@@ -214,6 +214,16 @@ export async function render(container) {
             <input class="form-check-input" type="checkbox" id="cloud-auto" ${settings.cloudAutoBackup ? 'checked' : ''}>
             <label class="form-check-label small" for="cloud-auto">Automatic cloud backup on schedule</label>
           </div>
+          <div class="form-check form-switch mb-2">
+            <input class="form-check-input" type="checkbox" id="cloud-encrypt" ${settings.cloudEncrypt ? 'checked' : ''}>
+            <label class="form-check-label small" for="cloud-encrypt">Encrypt scheduled cloud backups</label>
+          </div>
+          <input type="password" class="form-control form-control-sm mb-2" id="cloud-pass" value="${escapeAttr(settings.cloudBackupPassphrase || '')}" placeholder="Cloud backup passphrase" autocomplete="off">
+          <div class="input-group input-group-sm mb-2">
+            <span class="input-group-text">Keep</span>
+            <input type="number" min="1" max="30" class="form-control" id="cloud-retention" value="${escapeAttr(String(settings.cloudBackupRetention || 5))}">
+            <span class="input-group-text">backups</span>
+          </div>
           <div class="small mb-2">Last cloud backup: ${escapeHtml(settings.lastCloudBackupAt ? new Date(settings.lastCloudBackupAt).toLocaleString() : 'Never')}</div>
           <div class="d-grid gap-2">
             <button class="btn btn-outline-primary btn-sm" id="cloud-backup-now" type="button">Back up to cloud now</button>
@@ -222,6 +232,8 @@ export async function render(container) {
               <button class="btn btn-outline-secondary" id="cloud-refresh-list" type="button">Refresh</button>
             </div>
             <button class="btn btn-outline-secondary btn-sm" id="cloud-restore" type="button">Restore selected backup</button>
+            <button class="btn btn-outline-secondary btn-sm" id="cloud-verify" type="button">Verify selected backup</button>
+            <button class="btn btn-outline-secondary btn-sm" id="cloud-merge" type="button">Merge selected backup (CRDT)</button>
           </div>
           <div class="small mt-2" id="cloud-op-status"></div>
         </div>
@@ -237,6 +249,7 @@ export async function render(container) {
             <div class="col-6"><input type="number" step="0.01" class="form-control" id="pl-amount" placeholder="Amount (Rs)"></div>
             <div class="col-6"><input type="text" class="form-control" id="pl-purpose" placeholder="Purpose"></div>
             <div class="col-6"><input type="date" class="form-control" id="pl-due" placeholder="Next due"></div>
+            <div class="col-12"><select class="form-select" id="pl-freq"><option value="monthly">Monthly</option><option value="weekly">Weekly</option><option value="quarterly">Quarterly</option><option value="yearly">Yearly</option></select></div>
           </div>
           <button class="btn btn-outline-primary btn-sm" id="pl-add" type="button">Add pledge</button>
         </div>
@@ -313,6 +326,12 @@ export async function render(container) {
         <div class="card-body">
           <h2 class="h6 mb-3">Security</h2>
           <div class="small text-muted mb-2">Optional 4-8 digit PIN lock on app open.</div>
+          <div class="input-group mb-2">
+            <span class="input-group-text">Auto-lock</span>
+            <input type="number" min="0" max="120" class="form-control" id="auto-lock-min" value="${escapeAttr(String(settings.autoLockMinutes || 5))}">
+            <span class="input-group-text">min</span>
+            <button class="btn btn-outline-primary" id="save-auto-lock" type="button">Save</button>
+          </div>
           <div class="input-group mb-2">
             <input type="password" inputmode="numeric" class="form-control" id="pin-input" placeholder="${settings.pin ? 'PIN set (enter new to change)' : 'Set PIN'}" autocomplete="off">
             <button class="btn btn-outline-primary" id="save-pin" type="button">Save</button>
@@ -641,8 +660,10 @@ export async function render(container) {
     const list = await getPledges();
     const el = container.querySelector('#pledges-list');
     if (!el) return;
-    el.innerHTML = list.map((p) => `<div class="d-flex justify-content-between align-items-center mb-1"><span>${escapeHtml(p.donorName)} — ${formatMoney(p.amount)} (due ${escapeHtml(p.nextDue || '')})</span><span><button class="btn btn-sm btn-outline-success collect-pl me-1" data-id="${escapeAttr(p.id)}">Collect</button><button class="btn btn-sm btn-outline-danger del-pl" data-id="${escapeAttr(p.id)}">x</button></span></div>`).join('') || '<div class="text-muted small">No pledges.</div>';
+    el.innerHTML = list.map((p) => `<div class="d-flex justify-content-between align-items-center mb-1"><span>${escapeHtml(p.donorName)} — ${formatMoney(p.amount)} (due ${escapeHtml(p.nextDue || '')}, ${escapeHtml(p.frequency || 'monthly')})${p.active === false ? ' · paused' : ''}</span><span><button class="btn btn-sm btn-outline-success collect-pl me-1" data-id="${escapeAttr(p.id)}">Collect</button><button class="btn btn-sm btn-outline-secondary skip-pl me-1" data-id="${escapeAttr(p.id)}">Skip</button><button class="btn btn-sm btn-outline-secondary toggle-pl me-1" data-id="${escapeAttr(p.id)}">${p.active === false ? 'Resume' : 'Pause'}</button><button class="btn btn-sm btn-outline-danger del-pl" data-id="${escapeAttr(p.id)}">x</button></span></div>`).join('') || '<div class="text-muted small">No pledges.</div>';
     el.querySelectorAll('.del-pl').forEach((b) => b.addEventListener('click', async () => { await deletePledge(b.dataset.id); renderPledges(); }));
+    el.querySelectorAll('.skip-pl').forEach((b) => b.addEventListener('click', async () => { const p = (await getPledges()).find((x) => x.id === b.dataset.id); if (p) await skipPledge(p); await renderPledges(); }));
+    el.querySelectorAll('.toggle-pl').forEach((b) => b.addEventListener('click', async () => { const p = (await getPledges()).find((x) => x.id === b.dataset.id); if (p) await togglePledge(p); await renderPledges(); }));
     el.querySelectorAll('.collect-pl').forEach((b) => b.addEventListener('click', async () => {
       const pledge = (await getPledges()).find((x) => x.id === b.dataset.id);
       if (!pledge) return;
@@ -661,7 +682,8 @@ export async function render(container) {
     const donor = container.querySelector('#pl-donor').value.trim();
     const amount = Math.round((parseFloat(container.querySelector('#pl-amount').value) || 0) * 100);
     if (!donor || amount <= 0) return;
-    await savePledge({ id: 'pl-' + Date.now(), donorName: donor, amount, purpose: container.querySelector('#pl-purpose').value.trim() || 'General', nextDue: container.querySelector('#pl-due').value || new Date().toISOString().slice(0,10), active: true });
+    const freqEl = container.querySelector('#pl-freq');
+    await savePledge({ id: 'pl-' + Date.now(), donorName: donor, amount, purpose: container.querySelector('#pl-purpose').value.trim() || 'General', nextDue: container.querySelector('#pl-due').value || new Date().toISOString().slice(0,10), active: true, frequency: freqEl ? freqEl.value : 'monthly' });
     container.querySelector('#pl-donor').value = '';
     container.querySelector('#pl-amount').value = '';
     renderPledges();
@@ -711,6 +733,13 @@ export async function render(container) {
     alert(i18n.tr('Imported:') + ' ' + res.added + ' ' + i18n.tr('added,') + ' ' + res.updated + ' ' + i18n.tr('updated.'));
   });
 
+  const sal = container.querySelector('#save-auto-lock');
+  if (sal) sal.addEventListener('click', async () => {
+    const v = parseInt(container.querySelector('#auto-lock-min').value, 10);
+    await updateSettings({ autoLockMinutes: Number.isInteger(v) && v >= 0 ? v : 5 });
+    alert(i18n.tr('Saved.'));
+  });
+
   const sbd = container.querySelector('#save-backup-days');
   if (sbd) sbd.addEventListener('click', async () => {
     const v = parseInt(container.querySelector('#backup-days').value, 10);
@@ -751,15 +780,45 @@ export async function render(container) {
   if (gdis) gdis.addEventListener('click', () => { cloudBackup.disconnect(); updateCloudStatus(); });
   const cloudAuto = container.querySelector('#cloud-auto');
   if (cloudAuto) cloudAuto.addEventListener('change', async () => { await updateSettings({ cloudAutoBackup: cloudAuto.checked }); });
+  const cloudEnc = container.querySelector('#cloud-encrypt');
+  if (cloudEnc) cloudEnc.addEventListener('change', async () => { await updateSettings({ cloudEncrypt: cloudEnc.checked }); });
+  const cloudPass = container.querySelector('#cloud-pass');
+  if (cloudPass) cloudPass.addEventListener('change', async () => { await updateSettings({ cloudBackupPassphrase: cloudPass.value }); });
+  const cloudRet = container.querySelector('#cloud-retention');
+  if (cloudRet) cloudRet.addEventListener('change', async () => {
+    const v = parseInt(cloudRet.value, 10);
+    await updateSettings({ cloudBackupRetention: Number.isInteger(v) && v > 0 ? v : 5 });
+  });
+  const cloudVerify = container.querySelector('#cloud-verify');
+  if (cloudVerify) cloudVerify.addEventListener('click', async () => {
+    const sel = container.querySelector('#cloud-backup-list');
+    const id = sel ? sel.value : '';
+    const st = container.querySelector('#cloud-op-status');
+    if (!id) { alert(i18n.tr('Select a backup.')); return; }
+    try {
+      if (st) st.textContent = i18n.tr('Verifying…');
+      const pass = container.querySelector('#backup-pass').value.trim() || container.querySelector('#cloud-pass').value.trim();
+      const r = await cloudBackup.verifyBackup(id, pass || undefined);
+      if (st) st.textContent = r.ok ? (i18n.tr('Verified:') + ' ' + r.donations + ' ' + i18n.tr('donations.')) : (i18n.tr('FAILED:') + ' ' + r.error);
+    } catch (e) {
+      if (st) st.textContent = i18n.tr('Failed:') + ' ' + (e && e.message ? e.message : e);
+    }
+  });
   const cloudBackupNow = container.querySelector('#cloud-backup-now');
   if (cloudBackupNow) cloudBackupNow.addEventListener('click', async () => {
     const st = container.querySelector('#cloud-op-status');
     try {
       if (st) st.textContent = i18n.tr('Backing up…');
       const data = await exportBackup();
-      const pass = container.querySelector('#backup-pass').value.trim();
-      await cloudBackup.uploadBackup(data, pass || undefined);
-      if (st) st.textContent = i18n.tr('Backup uploaded.');
+      const enc = container.querySelector('#cloud-encrypt').checked;
+      const pass = container.querySelector('#backup-pass').value.trim() || container.querySelector('#cloud-pass').value.trim();
+      if (enc && !pass) { alert(i18n.tr('Enter a passphrase to encrypt.')); return; }
+      const file = await cloudBackup.uploadBackup(data, enc ? pass : undefined, { retention: parseInt(container.querySelector('#cloud-retention').value, 10) || 5 });
+      if (enc) {
+        const check = await cloudBackup.verifyBackup(file.id, pass);
+        if (!check.ok) throw new Error(check.error) ;
+      }
+      if (st) st.textContent = i18n.tr('Backup uploaded and verified.');
       await render(container);
     } catch (e) {     if (st) st.textContent = i18n.tr('Failed:') + ' ' + (e && e.message ? e.message : e); }
   });
@@ -775,6 +834,25 @@ export async function render(container) {
   }
   const refreshBtn = container.querySelector('#cloud-refresh-list');
   if (refreshBtn) refreshBtn.addEventListener('click', refreshCloudList);
+  const mergeBtn2 = container.querySelector('#cloud-merge');
+  if (mergeBtn2) mergeBtn2.addEventListener('click', async () => {
+    const sel = container.querySelector('#cloud-backup-list');
+    const id = sel ? sel.value : '';
+    if (!id) { alert(i18n.tr('Select a backup.')); return; }
+    const ok = await confirmModal(i18n.tr('Merge this cloud backup into current data?'));
+    if (!ok) return;
+    const st = container.querySelector('#cloud-op-status');
+    try {
+      if (st) st.textContent = i18n.tr('Restoring…');
+      const pass = container.querySelector('#backup-pass').value.trim() || container.querySelector('#cloud-pass').value.trim();
+      const obj = await cloudBackup.downloadBackup(id, pass || undefined);
+      const v = validateBackup(obj);
+      if (!v.ok) { alert(i18n.tr('Invalid backup:') + ' ' + v.error); if (st) st.textContent = ''; return; }
+      await applyBackup(obj, 'merge');
+      if (st) st.textContent = i18n.tr('Restored.');
+      await render(container);
+    } catch (e) { if (st) st.textContent = i18n.tr('Failed:') + ' ' + (e && e.message ? e.message : e); }
+  });
   const restoreBtn = container.querySelector('#cloud-restore');
   if (restoreBtn) restoreBtn.addEventListener('click', async () => {
     const sel = container.querySelector('#cloud-backup-list');
@@ -845,10 +923,10 @@ function confirmModal(message) {
       <div class="modal fade" id="${id}" tabindex="-1">
         <div class="modal-dialog">
           <div class="modal-content">
-            <div class="modal-body">${escapeHtml(message)}</div>
+            <div class="modal-body">${escapeHtml(i18n.tr(message))}</div>
             <div class="modal-footer">
-              <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" id="c-cancel">Cancel</button>
-              <button type="button" class="btn btn-danger" id="c-ok">Confirm</button>
+              <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" id="c-cancel">${i18n.tr('Cancel')}</button>
+              <button type="button" class="btn btn-danger" id="c-ok">${i18n.tr('Confirm')}</button>
             </div>
           </div>
         </div>

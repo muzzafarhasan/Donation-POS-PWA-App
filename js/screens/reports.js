@@ -24,6 +24,37 @@ export async function render(container) {
   });
   const grand = filtered.reduce((s, d) => s + d.amount, 0);
 
+  // Analytics: unique/repeat donors, 14-day trend, campaign ROI
+  const donorMap = new Map();
+  for (const d of filtered) {
+    const k = (d.donorName || '').trim().toLowerCase();
+    if (!k) continue;
+    donorMap.set(k, (donorMap.get(k) || 0) + 1);
+  }
+  const uniqueDonors = donorMap.size;
+  const repeatDonors = Array.from(donorMap.values()).filter((n) => n >= 2).length;
+  const retention = uniqueDonors ? Math.round(repeatDonors / uniqueDonors * 100) : 0;
+  const avg = filtered.length ? Math.round(grand / filtered.length) : 0;
+  const trend = {};
+  for (let i = 13; i >= 0; i--) {
+    const day = new Date(); day.setDate(day.getDate() - i);
+    trend[day.toISOString().slice(0, 10)] = 0;
+  }
+  for (const d of filtered) {
+    const k = (d.createdAt || '').slice(0, 10);
+    if (k in trend) trend[k] += d.amount;
+  }
+  const trendMax = Math.max(1, ...Object.values(trend));
+  const trendBars = Object.keys(trend).map((k) => `<div title="${escapeAttr(k)}" style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:70px;"><div style="background:var(--bs-primary);height:${Math.max(2, Math.round(trend[k] / trendMax * 64))}px;border-radius:2px;"></div></div>`).join('');
+  const campaignRows = campaigns.map((c) => {
+    const raised = filtered.reduce((s, d) => {
+      const allocs = (Array.isArray(d.allocations) && d.allocations.length) ? d.allocations : (d.campaignId ? [{ campaignId: d.campaignId, amount: d.amount }] : []);
+      return s + allocs.filter((a) => a.campaignId === c.id).reduce((x, a) => x + (a.amount || 0), 0);
+    }, 0);
+    const pct = c.target ? Math.round(raised / c.target * 100) : 0;
+    return `<tr><td>${escapeHtml(c.name)}</td><td class="text-end">${formatMoney(raised)}</td><td class="text-end">${c.target ? formatMoney(c.target) : '—'}</td><td class="text-end">${c.target ? pct + '%' : '—'}</td></tr>`;
+  }).join('');
+
   // by day
   const byDay = {};
   for (const d of filtered) {
@@ -97,6 +128,21 @@ export async function render(container) {
         </div>
       </div>
       <div class="alert alert-secondary py-2 d-flex justify-content-between align-items-center">Total in range: <strong>${formatMoney(grand)}</strong> (${filtered.length}) <button class="btn btn-sm btn-outline-secondary" id="print-report">Print</button></div>
+      <div class="row g-2 mb-3">
+        <div class="col-6 col-md-3"><div class="card"><div class="card-body py-2"><div class="small text-muted">Total</div><div class="fw-bold">${formatMoney(grand)}</div></div></div></div>
+        <div class="col-6 col-md-3"><div class="card"><div class="card-body py-2"><div class="small text-muted">Average gift</div><div class="fw-bold">${formatMoney(avg)}</div></div></div></div>
+        <div class="col-6 col-md-3"><div class="card"><div class="card-body py-2"><div class="small text-muted">Unique donors</div><div class="fw-bold">${uniqueDonors}</div></div></div></div>
+        <div class="col-6 col-md-3"><div class="card"><div class="card-body py-2"><div class="small text-muted">Repeat donor rate</div><div class="fw-bold">${retention}%</div></div></div></div>
+      </div>
+      <div class="card mb-3"><div class="card-body">
+        <h2 class="h6">14-day trend</h2>
+        <div style="display:flex;gap:3px;align-items:flex-end;">${trendBars}</div>
+        <div class="d-flex justify-content-between small text-muted mt-1"><span>${escapeHtml(Object.keys(trend)[0] || '')}</span><span>${escapeHtml(Object.keys(trend)[Object.keys(trend).length - 1] || '')}</span></div>
+      </div></div>
+      <div class="card mb-3"><div class="card-body">
+        <h2 class="h6">Campaign performance / ROI</h2>
+        <table class="table table-sm mb-0"><thead><tr><th>Campaign</th><th class="text-end">Raised</th><th class="text-end">Target</th><th class="text-end">%</th></tr></thead><tbody>${campaignRows || '<tr><td class="text-muted" colspan="4">No campaigns</td></tr>'}</tbody></table>
+      </div></div>
       ${renderTable('By day', byDay)}
       ${renderTable('By month', byMonth)}
       ${renderTable('By purpose', byPurpose)}

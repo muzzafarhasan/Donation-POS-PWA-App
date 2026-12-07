@@ -1,4 +1,4 @@
-import { getDonations, getSettings, isBackupStale, getPledges, duePledges, getCampaigns, collectPledge } from '../data.js';
+import { getDonations, getSettings, isBackupStale, getPledges, duePledges, getCampaigns, collectPledge, skipPledge } from '../data.js';
 import { formatMoney } from '../format.js';
 import * as i18n from '../i18n.js';
 
@@ -34,11 +34,11 @@ export async function render(container) {
         </div>
         ${due.length ? `
         <div class="col-12">
-          <h2 class="h6 text-muted mb-2">Due pledges (${due.length})</h2>
+          <div class="d-flex justify-content-between align-items-center mb-2"><h2 class="h6 text-muted mb-0">Due pledges (${due.length})</h2><button class="btn btn-sm btn-outline-success" id="collect-all">Collect all due</button></div>
           <ul class="list-group">
             ${due.map((p) => `<li class="list-group-item d-flex justify-content-between align-items-center">
-              <div><div class="fw-semibold">${escapeHtml(p.donorName || 'Anonymous')}</div><div class="small text-muted">${escapeHtml(p.purpose || '')} · due ${escapeHtml(p.nextDue || '')}</div></div>
-              <div class="d-flex align-items-center gap-2"><span class="fw-bold">${formatMoney(p.amount)}</span><button class="btn btn-sm btn-outline-success collect-pledge" data-id="${escapeAttr(p.id)}">Collect</button></div>
+              <div><div class="fw-semibold">${escapeHtml(p.donorName || 'Anonymous')}</div><div class="small text-muted">${escapeHtml(p.purpose || '')} · due ${escapeHtml(p.nextDue || '')} · ${escapeHtml(p.frequency || 'monthly')}</div></div>
+              <div class="d-flex align-items-center gap-2"><span class="fw-bold">${formatMoney(p.amount)}</span><button class="btn btn-sm btn-outline-success collect-pledge" data-id="${escapeAttr(p.id)}">Collect</button><button class="btn btn-sm btn-outline-secondary skip-pledge" data-id="${escapeAttr(p.id)}">Skip</button></div>
             </li>`).join('')}
           </ul>
         </div>` : ''}
@@ -73,6 +73,27 @@ export async function render(container) {
         </div>
       </div>
     </div>`;
+  // Due pledge reminder
+  if (due.length && settings.pledgeReminders && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    const key = 'dp_pledge_reminded_' + today;
+    if (!localStorage.getItem(key)) {
+      try { new Notification('Donation POS', { body: due.length + ' pledge(s) due today' }); localStorage.setItem(key, '1'); } catch (e) {}
+    }
+  }
+  const collectAll = container.querySelector('#collect-all');
+  if (collectAll) collectAll.addEventListener('click', async () => {
+    for (const p of due) {
+      try { await collectPledge(p, p.amount, 'cash'); } catch (e) { console.error(e); }
+    }
+    window.App && window.App.renderCurrent();
+  });
+  container.querySelectorAll('.skip-pledge').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const pledge = (await getPledges()).find((x) => x.id === btn.dataset.id);
+      if (pledge) await skipPledge(pledge);
+      window.App && window.App.renderCurrent();
+    });
+  });
   // wire collect buttons
   container.querySelectorAll('.collect-pledge').forEach((btn) => {
     btn.addEventListener('click', async () => {

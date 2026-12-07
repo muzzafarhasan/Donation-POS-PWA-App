@@ -2,7 +2,8 @@
 // Uses Google Identity Services (GIS) for browser OAuth; no backend required.
 // Stores access token in localStorage; client ID in settings.
 
-import { getSettings, updateSettings, exportBackup, encryptBackup, decryptBackup, audit } from './data.js';
+import { getSettings, updateSettings, exportBackup, encryptBackup, decryptBackup, audit, validateBackup } from './data.js';
+import * as i18n from './i18n.js';
 
 const TOKEN_KEY = 'dp_gdrive_token';
 const GIS_SRC = 'https://accounts.google.com/gsi/client';
@@ -44,14 +45,14 @@ export function disconnect() {
 export async function connect() {
   const s = await getSettings();
   const clientId = (s.gdriveClientId || '').trim();
-  if (!clientId) throw new Error('Set Google OAuth client ID first');
+  if (!clientId) throw new Error(i18n.tr('Set Google OAuth client ID first'));
   await loadScript(GIS_SRC);
   return new Promise((resolve, reject) => {
     const tc = google.accounts.oauth2.initTokenClient({
       client_id: clientId,
       scope: 'https://www.googleapis.com/auth/drive.appdata',
       callback: (r) => {
-        if (r.error || !r.access_token) { reject(new Error(r.error_description || r.error || 'OAuth failed')); return; }
+        if (r.error || !r.access_token) { reject(new Error(r.error_description || r.error || i18n.tr('OAuth failed'))); return; }
         const tok = { accessToken: r.access_token, tokenExpiry: Date.now() + (r.expires_in || 3500) * 1000 };
         localStorage.setItem(TOKEN_KEY, JSON.stringify(tok));
         resolve(tok);
@@ -88,24 +89,24 @@ async function getToken() {
 
 export async function listBackups() {
   const token = await getToken();
-  if (!token) throw new Error('Not connected to Google Drive');
+  if (!token) throw new Error(i18n.tr('Not connected to Google Drive'));
   const res = await fetch('https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&fields=files(id,name,modifiedTime,size)&orderBy=modifiedTime%20desc', {
     headers: { Authorization: 'Bearer ' + token },
   });
-  if (!res.ok) throw new Error('List failed: ' + res.status);
+  if (!res.ok) throw new Error(i18n.tr('List failed:') + ' ' + res.status);
   const j = await res.json();
   return (j.files || []).filter((f) => /donation-pos-backup/i.test(f.name || ''));
 }
 
-export async function uploadBackup(data, passphrase) {
+export async function uploadBackup(data, passphrase, opts = {}) {
   const token = await getToken();
-  if (!token) throw new Error('Not connected to Google Drive');
+  if (!token) throw new Error(i18n.tr('Not connected to Google Drive'));
   let payload = data;
   if (passphrase) payload = await encryptBackup(data, passphrase);
   const content = JSON.stringify(payload);
-  const files = await listBackups();
-  const existing = files.find((f) => f.name === 'donation-pos-backup.json');
-  const metadata = { name: 'donation-pos-backup.json', parents: ['appDataFolder'] };
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
+  const name = opts.name || ('donation-pos-backup-' + stamp + '.json');
+  const metadata = { name, parents: ['appDataFolder'], description: passphrase ? 'encrypted' : 'plain' };
   const boundary = '-------' + Date.now().toString(16);
   const body = [
     '--' + boundary,
@@ -118,28 +119,47 @@ export async function uploadBackup(data, passphrase) {
     content,
     '--' + boundary + '--',
   ].join('\r\n');
-  const url = existing
-    ? 'https://www.googleapis.com/upload/drive/v3/files/' + existing.id + '?uploadType=multipart'
-    : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart';
+  const url = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart';
   const res = await fetch(url, {
-    method: existing ? 'PATCH' : 'POST',
+    method: 'POST',
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'multipart/related; boundary=' + boundary },
     body,
   });
-  if (!res.ok) throw new Error('Upload failed: ' + res.status + ' ' + (await res.text()));
+  if (!res.ok) throw new Error(i18n.tr('Upload failed:') + ' ' + res.status + ' ' + (await res.text()));
   const j = await res.json();
   await updateSettings({ lastCloudBackupAt: new Date().toISOString() });
-  try { await audit('cloud.backup.uploaded', { fileId: j.id }); } catch (e) {}
+  try { await audit('cloud.backup.uploaded', { fileId: j.id, encrypted: !!passphrase }); } catch (e) {}
+  if (opts.retention) { try { await rotateBackups(opts.retention); } catch (e) { console.error(e); } }
   return j;
+}
+
+export async function rotateBackups(retention) {
+  const token = await getToken();
+  if (!token) return 0;
+  const files = (await listBackups()).slice().sort((a, b) => (a.modifiedTime || '').localeCompare(b.modifiedTime || ''));
+  const keep = Math.max(1, retention || 5);
+  const remove = files.slice(0, Math.max(0, files.length - keep));
+  for (const f of remove) {
+    try {
+      await fetch('https://www.googleapis.com/drive/v3/files/' + f.id, { method: 'DELETE', headers: { Authorization: 'Bearer ' + token } });
+    } catch (e) { console.error('rotate failed', e); }
+  }
+  return remove.length;
+}
+
+export async function verifyBackup(fileId, passphrase) {
+  const obj = await downloadBackup(fileId, passphrase);
+  const v = validateBackup(obj);
+  return { ok: v.ok, error: v.error || '', donations: v.ok ? obj.donations.length : 0, encrypted: !!passphrase };
 }
 
 export async function downloadBackup(fileId, passphrase) {
   const token = await getToken();
-  if (!token) throw new Error('Not connected to Google Drive');
+  if (!token) throw new Error(i18n.tr('Not connected to Google Drive'));
   const res = await fetch('https://www.googleapis.com/drive/v3/files/' + fileId + '?alt=media', {
     headers: { Authorization: 'Bearer ' + token },
   });
-  if (!res.ok) throw new Error('Download failed: ' + res.status);
+  if (!res.ok) throw new Error(i18n.tr('Download failed:') + ' ' + res.status);
   let obj = await res.json();
   if (obj && obj.encrypted) obj = await decryptBackup(obj, passphrase || '');
   return obj;
@@ -155,8 +175,13 @@ export async function autoBackupIfNeeded() {
   if (!stale) return false;
   try {
     const data = await exportBackup();
-    const pass = ''; // passphrase not stored; auto-backup unencrypted by default
-    await uploadBackup(data, pass || undefined);
+    const pass = s.cloudEncrypt ? (s.cloudBackupPassphrase || '') : '';
+    if (s.cloudEncrypt && !pass) throw new Error(i18n.tr('Cloud encryption is enabled but no passphrase is set'));
+    const file = await uploadBackup(data, pass || undefined, { retention: s.cloudBackupRetention || 5 });
+    if (s.cloudEncrypt) {
+      const check = await verifyBackup(file.id, pass);
+      await audit('cloud.backup.verified', { ok: check.ok, donations: check.donations });
+    }
     return true;
   } catch (e) {
     console.error('auto cloud backup failed', e);

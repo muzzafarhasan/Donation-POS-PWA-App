@@ -76,36 +76,39 @@ async function viewReceipt(d) {
       <div class="modal-dialog">
         <div class="modal-content">
           <div class="modal-header">
-            <h5 class="modal-title">Receipt</h5>
+            <h5 class="modal-title">${i18n.tr('Receipt')}</h5>
             <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
           </div>
           <div class="modal-body" id="receipt-body">
             <div class="text-center mb-3">
-              <div class="fw-bold">${escapeHtml(settings.orgName || 'Donation Receipt')}</div>
+              <div class="fw-bold">${escapeHtml(settings.orgName || i18n.tr('Donation Receipt'))}</div>
               ${settings.orgAddress ? `<div class="small text-muted">${escapeHtml(settings.orgAddress)}</div>` : ''}
               <div class="small text-muted">${escapeHtml((d.createdAt || '').slice(0,10))}</div>
             </div>
             <table class="table table-sm">
-              <tr><th>Donor</th><td>${escapeHtml(d.donorName || 'Anonymous')}</td></tr>
-              <tr><th>Amount</th><td>${formatMoney(d.amount)}</td></tr>
-              <tr><th>Purpose</th><td>${escapeHtml(d.purpose || '')}</td></tr>
-              <tr><th>Mode</th><td>${escapeHtml(d.mode || '')}</td></tr>
-              <tr><th>Type</th><td>${escapeHtml(d.donationType || 'cash')}${d.item ? ' · ' + escapeHtml(d.item) + ' x' + escapeHtml(String(d.quantity || 1)) : ''}</td></tr>
-              <tr><th>Note</th><td>${escapeHtml(d.note || '')}</td></tr>
-              <tr><th>Receipt #</th><td>${escapeHtml(d.id)}</td></tr>
-              <tr><th>Verify code</th><td><code>${escapeHtml(code)}</code> <button class="btn btn-sm btn-outline-secondary ms-1" id="copy-code">Copy</button> <a class="ms-1 small" href="#/verify?code=${escapeAttr(code)}">Verify</a></td></tr>
+              <tr><th>${i18n.tr('Donor')}</th><td>${escapeHtml(d.donorName || 'Anonymous')}</td></tr>
+              <tr><th>${i18n.tr('Amount')}</th><td>${formatMoney(d.amount)}</td></tr>
+              <tr><th>${i18n.tr('Purpose')}</th><td>${escapeHtml(d.purpose || '')}</td></tr>
+              <tr><th>${i18n.tr('Mode')}</th><td>${escapeHtml(d.mode || '')}</td></tr>
+              <tr><th>${i18n.tr('Type')}</th><td>${escapeHtml(d.donationType || 'cash')}${d.item ? ' · ' + escapeHtml(d.item) + ' x' + escapeHtml(String(d.quantity || 1)) : ''}</td></tr>
+              <tr><th>${i18n.tr('Note')}</th><td>${escapeHtml(d.note || '')}</td></tr>
+              <tr><th>${i18n.tr('Receipt #')}</th><td>${escapeHtml(d.id)}</td></tr>
+              <tr><th>${i18n.tr('Verify code')}</th><td><code>${escapeHtml(code)}</code> <button class="btn btn-sm btn-outline-secondary ms-1" id="copy-code">${i18n.tr('Copy')}</button> <a class="ms-1 small" href="#/verify?code=${escapeAttr(code)}">${i18n.tr('Verify')}</a></td></tr>
             </table>
             <div class="text-center mt-2">
               <div id="qr-box" style="display:inline-block;border:1px solid #ddd;border-radius:8px;padding:4px;"></div>
-              <div class="small text-muted mt-1">Scan to verify receipt</div>
+              <div class="small text-muted mt-1">${i18n.tr('Scan to verify receipt')}</div>
             </div>
             ${d.photo ? `<div class="mt-2 text-center"><img src="${escapeAttr(d.photo)}" alt="slip" style="max-width:100%;border-radius:8px;"></div>` : ''}
           </div>
           <div class="modal-footer">
-            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
-            <button type="button" class="btn btn-outline-warning" id="refund-receipt">Refund</button>
-            <button type="button" class="btn btn-outline-secondary" id="thermal-receipt">Thermal</button>
-            <button type="button" class="btn btn-primary" id="print-receipt">Print</button>
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">${i18n.tr('Close')}</button>
+            <button type="button" class="btn btn-outline-warning" id="refund-receipt">${i18n.tr('Refund')}</button>
+            <button type="button" class="btn btn-outline-secondary" id="thermal-receipt">${i18n.tr('Thermal')}</button>
+            <button type="button" class="btn btn-outline-success" id="sms-receipt">${i18n.tr('SMS')}</button>
+            <button type="button" class="btn btn-outline-success" id="wa-receipt">${i18n.tr('WhatsApp')}</button>
+            <button type="button" class="btn btn-outline-secondary" id="share-receipt">${i18n.tr('Share')}</button>
+            <button type="button" class="btn btn-primary" id="print-receipt">${i18n.tr('Print')}</button>
           </div>
         </div>
       </div>
@@ -114,6 +117,12 @@ async function viewReceipt(d) {
     document.getElementById('print-receipt').addEventListener('click', () => printReceipt(d, settings));
     const th = document.getElementById('thermal-receipt');
     if (th) th.addEventListener('click', () => thermalPrint(d, settings));
+    const sms = document.getElementById('sms-receipt');
+    if (sms) sms.addEventListener('click', () => shareReceipt('sms', d, settings));
+    const wa = document.getElementById('wa-receipt');
+    if (wa) wa.addEventListener('click', () => shareReceipt('whatsapp', d, settings));
+    const sh = document.getElementById('share-receipt');
+    if (sh) sh.addEventListener('click', () => shareReceipt('share', d, settings));
     const rf = document.getElementById('refund-receipt');
     if (rf) rf.addEventListener('click', async () => {
       const reason = prompt(i18n.tr('Reason for refund (optional):')) || '';
@@ -134,7 +143,7 @@ async function viewReceipt(d) {
     (async () => {
       const box = document.getElementById('qr-box');
       if (!box) return;
-      const url = location.origin + location.pathname + '#/verify?code=' + code;
+      const url = verifyUrlFor(d, code);
       if (!window.QRCode) {
         try {
           await new Promise((res, rej) => {
@@ -180,10 +189,57 @@ async function qrDataUrl(text, size) {
   return url;
 }
 
+function verifyUrlFor(d, code) {
+  const payload = buildVerifyPayload(d);
+  return location.origin + location.pathname + '#/verify?code=' + code + '&p=' + payload;
+}
+
+export function buildVerifyPayload(d) {
+  const data = {
+    id: d.id, amount: d.amount, donorName: d.donorName || '', purpose: d.purpose || '',
+    mode: d.mode || '', createdAt: d.createdAt || '', campaignId: d.campaignId || '',
+    donationType: d.donationType || 'cash', item: d.item || '',
+    chainPrev: d.chainPrev || '', chainHash: d.chainHash || '',
+  };
+  return b64urlEncode(JSON.stringify(data));
+}
+
+function b64urlEncode(s) {
+  return btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export async function shareReceipt(channel, d, settings) {
+  settings = settings || await getSettings();
+  const code = (d.id || '').replace(/-/g, '').slice(0, 8).toUpperCase();
+  const text = receiptText(d, settings, code, verifyUrlFor(d, code));
+  if (channel === 'sms') {
+    location.href = 'sms:?&body=' + encodeURIComponent(text);
+  } else if (channel === 'whatsapp') {
+    window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
+  } else if (navigator.share) {
+    try { await navigator.share({ title: 'Donation receipt', text }); } catch (e) {}
+  } else {
+    try { await navigator.clipboard.writeText(text); alert(i18n.tr('Copied')); } catch (e) { alert(i18n.tr('Not supported.')); }
+  }
+}
+
+export function receiptText(d, settings, code, url) {
+  const lines = [];
+  lines.push(settings.orgName || i18n.tr('Donation Receipt'));
+  lines.push(i18n.tr('Receipt #:') + ' ' + d.id);
+  lines.push(i18n.tr('Donor:') + ' ' + (d.donorName || 'Anonymous'));
+  lines.push(i18n.tr('Amount:') + ' ' + formatMoney(d.amount));
+  lines.push(i18n.tr('Purpose:') + ' ' + (d.purpose || ''));
+  lines.push(i18n.tr('Date:') + ' ' + (d.createdAt || '').slice(0, 10));
+  lines.push(i18n.tr('Verify code:') + ' ' + code);
+  if (url) lines.push(i18n.tr('Verify:') + ' ' + url);
+  return lines.join('\n');
+}
+
 async function printReceipt(d, settings) {
   settings = settings || await getSettings();
   const code = (d.id || '').replace(/-/g, '').slice(0, 8).toUpperCase();
-  const verifyUrl = location.origin + location.pathname + '#/verify?code=' + code;
+  const verifyUrl = verifyUrlFor(d, code);
   const qrUrl = await qrDataUrl(verifyUrl, 160);
   const w = window.open('', '_blank');
   if (!w) return;
@@ -197,7 +253,7 @@ async function printReceipt(d, settings) {
       @media print { body{padding:0;} }
     </style>
     </head><body>
-    <h1>${escapeHtml(settings.orgName || 'Donation Receipt')}</h1>
+    <h1>${escapeHtml(settings.orgName || i18n.tr('Donation Receipt'))}</h1>
     ${settings.orgAddress ? `<div class="org">${escapeHtml(settings.orgAddress)}</div>` : ''}
     <p>Date: ${escapeHtml((d.createdAt||'').slice(0,10))}</p>
     <table>
@@ -255,10 +311,10 @@ function showUndoToast(d, container) {
 async function thermalPrint(d, settings) {
   settings = settings || await getSettings();
   const code = (d.id || '').replace(/-/g, '').slice(0, 8).toUpperCase();
-  const verifyUrl = location.origin + location.pathname + '#/verify?code=' + code;
+  const verifyUrl = verifyUrlFor(d, code);
   const lines = [];
   const esc = (s) => String(s || '');
-  lines.push(esc(settings.orgName || 'Donation Receipt'));
+  lines.push(esc(settings.orgName || i18n.tr('Donation Receipt')));
   if (settings.orgAddress) lines.push(esc(settings.orgAddress));
   lines.push('Date: ' + (d.createdAt || '').slice(0, 10));
   lines.push('Donor: ' + (d.donorName || 'Anonymous'));
@@ -324,6 +380,7 @@ function showModal(html, onShown) {
   wrap.innerHTML = html;
   document.body.appendChild(wrap.firstElementChild);
   const el = document.getElementById(html.match(/id="([^"]+)"/)[1]);
+  try { i18n.applyTranslations(el); } catch (e) {}
   const modal = new bootstrap.Modal(el);
   el.addEventListener('hide.bs.modal', () => {
     const a = document.activeElement;

@@ -9,6 +9,7 @@ const closesStore = localforage.createInstance({ name: 'DonationPOS', storeName:
 const shiftsStore = localforage.createInstance({ name: 'DonationPOS', storeName: 'shifts' });
 const expensesStore = localforage.createInstance({ name: 'DonationPOS', storeName: 'expenses' });
 const inventoryStore = localforage.createInstance({ name: 'DonationPOS', storeName: 'inventory' });
+const tombstonesStore = localforage.createInstance({ name: 'DonationPOS', storeName: 'tombstones' });
 
 const DEFAULT_PURPOSES = ['General', 'Prasad', 'Construction', 'Maintenance', 'Festival', 'Other'];
 const SCHEMA_VERSION = 3;
@@ -96,22 +97,39 @@ export async function getDonations() {
       quantity: Number.isFinite(d.quantity) ? d.quantity : 1,
       chainPrev: typeof d.chainPrev === 'string' ? d.chainPrev : '',
       chainHash: typeof d.chainHash === 'string' ? d.chainHash : '',
+      updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : d.createdAt,
+      rev: Number.isInteger(d.rev) ? d.rev : 0,
     });
+  }
+  const tombstones = await getTombstones();
+  if (tombstones.length) {
+    const deleted = new Set(tombstones.map((t) => t.id));
+    return out.filter((d) => !deleted.has(d.id));
   }
   return out;
 }
 
-export async function saveDonation(donation) {
+export async function saveDonation(donation, opts = {}) {
   const list = await getDonations();
   const idx = list.findIndex((d) => d.id === donation.id);
   const isNew = idx < 0;
+  const existing = idx >= 0 ? list[idx] : null;
+  const next = { ...donation };
+  if (!opts.remote) {
+    next.updatedAt = new Date().toISOString();
+    next.rev = Math.max(existing && existing.rev || 0, next.rev || 0) + 1;
+  } else {
+    next.updatedAt = next.updatedAt || new Date().toISOString();
+    next.rev = Number.isInteger(next.rev) ? next.rev : 0;
+  }
   // tamper-evident chain: link to previous donation hash
-  if (idx >= 0) list[idx] = donation; else list.push(donation);
+  if (idx >= 0) list[idx] = next; else list.push(next);
   await recomputeDonationChain(list);
   try { await donationsStore.setItem('list', list); } catch (e) { console.error(e); throw e; }
-  await audit(isNew ? 'donation.created' : 'donation.updated', { id: donation.id, amount: donation.amount, donor: donation.donorName, mode: donation.mode });
+  await removeTombstone(next.id);
+  await audit(isNew ? 'donation.created' : 'donation.updated', { id: next.id, amount: next.amount, donor: next.donorName, mode: next.mode, rev: next.rev });
   notify();
-  return donation;
+  return next;
 }
 
 export async function verifyDonations() {
@@ -141,12 +159,74 @@ export async function deleteDonation(id) {
   const removed = list.find((d) => d.id === id);
   const next = list.filter((d) => d.id !== id);
   await donationsStore.setItem('list', await recomputeDonationChain(next));
+  await addTombstone(id);
   await audit('donation.deleted', { id, amount: removed ? removed.amount : null, donor: removed ? removed.donorName : null });
   notify();
 }
 
+// ---------- CRDT-style tombstones / conflict resolution ----------
+export async function getTombstones() {
+  const list = await safeGet(tombstonesStore, 'list', []);
+  return Array.isArray(list) ? list : [];
+}
+async function addTombstone(id, at) {
+  const list = await getTombstones();
+  const idx = list.findIndex((t) => t.id === id);
+  const tomb = { id, deletedAt: at || new Date().toISOString() };
+  if (idx >= 0) list[idx] = tomb; else list.push(tomb);
+  await tombstonesStore.setItem('list', list);
+}
+async function removeTombstone(id) {
+  const list = await getTombstones();
+  const next = list.filter((t) => t.id !== id);
+  if (next.length !== list.length) await tombstonesStore.setItem('list', next);
+}
+
+// Last-writer-wins merge with tombstones: higher rev wins, then newer updatedAt,
+// then lexical id for deterministic convergence across devices.
+export function mergeDonationSets(current, incoming, tombstones) {
+  const byId = new Map();
+  for (const d of current || []) byId.set(d.id, d);
+  for (const d of incoming || []) {
+    const c = byId.get(d.id);
+    if (!c) { byId.set(d.id, d); continue; }
+    const cr = c.rev || 0, dr = d.rev || 0;
+    if (dr > cr) byId.set(d.id, d);
+    else if (dr === cr) {
+      const ct = Date.parse(c.updatedAt || c.createdAt || 0) || 0;
+      const dt = Date.parse(d.updatedAt || d.createdAt || 0) || 0;
+      if (dt > ct || (dt === ct && String(d.id) > String(c.id))) byId.set(d.id, d);
+    }
+  }
+  const deleted = new Set((tombstones || []).map((t) => t.id));
+  return Array.from(byId.values()).filter((d) => !deleted.has(d.id));
+}
+
+export async function mergeRemoteDonations(incoming, tombstones) {
+  const current = await getDonations();
+  const localTombs = await getTombstones();
+  const allTombs = mergeTombstones(localTombs, Array.isArray(tombstones) ? tombstones : []);
+  const merged = mergeDonationSets(current, incoming || [], allTombs);
+  await donationsStore.setItem('list', await recomputeDonationChain(merged));
+  await tombstonesStore.setItem('list', allTombs);
+  await audit('donations.merged', { incoming: (incoming || []).length, tombstones: allTombs.length });
+  notify();
+  return merged.length;
+}
+
+function mergeTombstones(a, b) {
+  const m = new Map();
+  for (const t of a) m.set(t.id, t);
+  for (const t of b) {
+    const cur = m.get(t.id);
+    if (!cur || String(t.deletedAt || '') > String(cur.deletedAt || '')) m.set(t.id, t);
+  }
+  return Array.from(m.values());
+}
+
 export async function clearAll() {
   await donationsStore.setItem('list', []);
+  await tombstonesStore.setItem('list', []);
   await campaignsStore.setItem('list', []);
   await pledgesStore.setItem('list', []);
   await closesStore.setItem('list', []);
@@ -181,6 +261,11 @@ export async function getSettings() {
     lastBackupAt: typeof base.lastBackupAt === 'string' ? base.lastBackupAt : null,
     gdriveClientId: typeof base.gdriveClientId === 'string' ? base.gdriveClientId : '',
     cloudAutoBackup: base.cloudAutoBackup !== false,
+    cloudEncrypt: !!base.cloudEncrypt,
+    cloudBackupPassphrase: typeof base.cloudBackupPassphrase === 'string' ? base.cloudBackupPassphrase : '',
+    cloudBackupRetention: Number.isInteger(base.cloudBackupRetention) ? base.cloudBackupRetention : 5,
+    autoLockMinutes: Number.isInteger(base.autoLockMinutes) ? base.autoLockMinutes : 5,
+    pledgeReminders: base.pledgeReminders !== false,
     lastCloudBackupAt: typeof base.lastCloudBackupAt === 'string' ? base.lastCloudBackupAt : null,
     schemaVersion: SCHEMA_VERSION,
     backupScheduleDays: Number.isInteger(base.backupScheduleDays) ? base.backupScheduleDays : 7,
@@ -337,6 +422,7 @@ export async function exportBackup() {
     },
     campaigns: await getCampaigns(),
     pledges: await getPledges(),
+    tombstones: await getTombstones(),
   };
   await updateSettings({ lastBackupAt: backup.exportedAt });
   return backup;
@@ -361,12 +447,10 @@ export async function applyBackup(obj, mode = 'replace') {
   const v = validateBackup(obj);
   if (!v.ok) throw new Error(v.error);
   if (mode === 'merge') {
-    const current = await getDonations();
-    const byId = new Map(current.map((d) => [d.id, d]));
-    for (const d of obj.donations) byId.set(d.id, d);
-    await donationsStore.setItem('list', Array.from(byId.values()));
+    await mergeRemoteDonations(obj.donations, Array.isArray(obj.tombstones) ? obj.tombstones : []);
   } else {
     await donationsStore.setItem('list', obj.donations.slice());
+    await tombstonesStore.setItem('list', Array.isArray(obj.tombstones) ? obj.tombstones : []);
   }
   if (obj.settings) {
     const s = await getSettings();
@@ -745,11 +829,31 @@ export async function collectPledge(pledge, amount, mode) {
     quantity: 1,
   };
   await saveDonation(d);
-  // advance nextDue by one month
-  const next = new Date(pledge.nextDue || new Date());
-  next.setMonth(next.getMonth() + 1);
-  await savePledge({ ...pledge, nextDue: next.toISOString().slice(0, 10), lastCollectedAt: new Date().toISOString() });
+  await savePledge({ ...pledge, nextDue: advanceDue(pledge.nextDue, pledge.frequency), lastCollectedAt: new Date().toISOString() });
   return d;
+}
+
+function advanceDue(due, frequency) {
+  const next = new Date(due || new Date());
+  if (frequency === 'weekly') next.setDate(next.getDate() + 7);
+  else if (frequency === 'quarterly') next.setMonth(next.getMonth() + 3);
+  else if (frequency === 'yearly') next.setFullYear(next.getFullYear() + 1);
+  else next.setMonth(next.getMonth() + 1);
+  return next.toISOString().slice(0, 10);
+}
+
+export async function skipPledge(pledge) {
+  if (!pledge) return null;
+  const next = { ...pledge, nextDue: advanceDue(pledge.nextDue, pledge.frequency), lastSkippedAt: new Date().toISOString() };
+  await savePledge(next);
+  return next;
+}
+
+export async function togglePledge(pledge) {
+  if (!pledge) return null;
+  const next = { ...pledge, active: pledge.active === false };
+  await savePledge(next);
+  return next;
 }
 
 // ---------- Sample data ----------
