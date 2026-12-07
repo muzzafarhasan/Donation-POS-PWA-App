@@ -1,5 +1,6 @@
 import { getDonations, getSettings, updateSettings, saveClose, getCloses, getRoles, verifyRolePin, DENOMS, denomTotal } from '../data.js';
 import { formatMoney, paiseFromBuffer, paiseToBuffer } from '../format.js';
+import * as i18n from '../i18n.js';
 
 export const title = 'Till';
 
@@ -90,13 +91,13 @@ export async function render(container) {
     closeBtn.addEventListener('click', async () => {
       const roles = await getRoles();
       const approvers = roles.filter((r) => r.role === 'admin' || r.role === 'manager');
-      if (approvers.length === 0) { alert('No approver roles configured. Set up roles in Settings first.'); return; }
+      if (approvers.length === 0) { alert(i18n.tr('No approver roles configured. Set up roles in Settings first.')); return; }
       const name = prompt('Approver name:');
       if (!name) return;
       const pin = prompt('Approver PIN:');
       if (!pin) return;
       const ok = await verifyRolePin(name, pin);
-      if (!ok) { alert('Invalid approver PIN.'); return; }
+      if (!ok) { alert(i18n.tr('Invalid approver PIN.')); return; }
       const counted = paiseFromBuffer(countedBuffer) || 0;
       const diff = counted - expectedCash;
       let photo = '';
@@ -116,7 +117,7 @@ export async function render(container) {
         photo,
         createdAt: new Date().toISOString(),
       });
-      alert('Day closed. Variance: ' + formatMoney(diff));
+      alert(i18n.tr('Day closed. Variance:') + ' ' + formatMoney(diff));
     });
   }
 }

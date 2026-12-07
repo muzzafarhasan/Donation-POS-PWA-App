@@ -395,7 +395,7 @@ export async function render(container) {
       orgName: container.querySelector('#org-name').value.trim(),
       orgAddress: container.querySelector('#org-addr').value.trim(),
     });
-    alert('Saved.');
+    alert(i18n.tr('Saved.'));
   });
 
   // Export JSON
@@ -461,7 +461,7 @@ export async function render(container) {
         const ok = await confirmModal(mode === 'merge' ? 'Merge backup into current data?' : 'Restore backup? This replaces all current data.');
         if (!ok) return;
         await applyBackup(obj, mode);
-        alert('Done.');
+        alert(i18n.tr('Done.'));
       } catch (err) {
         alert('Failed: ' + (err && err.message ? err.message : err));
       } finally {
@@ -480,14 +480,14 @@ export async function render(container) {
     if (!/^\d{4,8}$/.test(val)) { alert('PIN must be 4-8 digits.'); return; }
     await updateSettings({ pin: val });
     sessionStorage.setItem('dp_unlocked', '1');
-    alert('PIN saved.');
+    alert(i18n.tr('PIN saved.'));
     render(container);
   });
   const clearPinBtn = container.querySelector('#clear-pin');
   if (clearPinBtn) {
     clearPinBtn.addEventListener('click', async () => {
       await updateSettings({ pin: '' });
-      alert('PIN cleared.');
+      alert(i18n.tr('PIN cleared.'));
       render(container);
     });
   }
@@ -593,7 +593,7 @@ export async function render(container) {
   if (tplBtn) tplBtn.addEventListener('click', async () => {
     const footer = container.querySelector('#receipt-footer').value.trim();
     await updateSettings({ receiptFooter: footer });
-    alert('Saved.');
+    alert(i18n.tr('Saved.'));
   });
 
   // Notifications
@@ -715,7 +715,7 @@ export async function render(container) {
   if (sbd) sbd.addEventListener('click', async () => {
     const v = parseInt(container.querySelector('#backup-days').value, 10);
     await updateSettings({ backupScheduleDays: Number.isInteger(v) && v > 0 ? v : 7 });
-    alert('Saved.');
+    alert(i18n.tr('Saved.'));
   });
   const ab = container.querySelector('#auto-backup');
   if (ab) ab.addEventListener('click', async () => {
@@ -737,7 +737,7 @@ export async function render(container) {
   const gsc = container.querySelector('#gdrive-save-client');
   if (gsc) gsc.addEventListener('click', async () => {
     await updateSettings({ gdriveClientId: container.querySelector('#gdrive-client-id').value.trim() });
-    alert('Saved.');
+    alert(i18n.tr('Saved.'));
   });
   const gconn = container.querySelector('#gdrive-connect');
   if (gconn) gconn.addEventListener('click', async () => {
@@ -755,13 +755,13 @@ export async function render(container) {
   if (cloudBackupNow) cloudBackupNow.addEventListener('click', async () => {
     const st = container.querySelector('#cloud-op-status');
     try {
-      if (st) st.textContent = 'Backing up…';
+      if (st) st.textContent = i18n.tr('Backing up…');
       const data = await exportBackup();
       const pass = container.querySelector('#backup-pass').value.trim();
       await cloudBackup.uploadBackup(data, pass || undefined);
-      if (st) st.textContent = 'Backup uploaded.';
+      if (st) st.textContent = i18n.tr('Backup uploaded.');
       await render(container);
-    } catch (e) { if (st) st.textContent = 'Failed: ' + (e && e.message ? e.message : e); }
+    } catch (e) {     if (st) st.textContent = i18n.tr('Failed:') + ' ' + (e && e.message ? e.message : e); }
   });
   async function refreshCloudList() {
     const sel = container.querySelector('#cloud-backup-list');
@@ -784,15 +784,15 @@ export async function render(container) {
     if (!ok) return;
     const st = container.querySelector('#cloud-op-status');
     try {
-      if (st) st.textContent = 'Restoring…';
+      if (st) st.textContent = i18n.tr('Restoring…');
       const pass = container.querySelector('#backup-pass').value.trim();
       const obj = await cloudBackup.downloadBackup(id, pass || undefined);
       const v = validateBackup(obj);
       if (!v.ok) { alert('Invalid backup: ' + v.error); if (st) st.textContent = ''; return; }
       await applyBackup(obj, 'replace');
-      if (st) st.textContent = 'Restored.';
+      if (st) st.textContent = i18n.tr('Restored.');
       await render(container);
-    } catch (e) { if (st) st.textContent = 'Failed: ' + (e && e.message ? e.message : e); }
+    } catch (e) {     if (st) st.textContent = i18n.tr('Failed:') + ' ' + (e && e.message ? e.message : e); }
   });
 
   // Install guidance

@@ -1,6 +1,7 @@
 import { getDonations, donorSimilarity, mergeDonors, donorTier } from '../data.js';
 import { formatMoney } from '../format.js';
 import { aggregateDonors } from '../data.js';
+import * as i18n from '../i18n.js';
 
 export const title = 'Donors';
 
@@ -41,11 +42,11 @@ export async function render(container) {
     dedupEl.querySelectorAll('.merge-btn').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const a = btn.dataset.a, b = btn.dataset.b;
-        const keep = prompt('Keep which name?', a);
+        const keep = prompt(i18n.tr('Keep which name?'), a);
         if (!keep) return;
         const other = keep === a ? b : a;
         const n = await mergeDonors(keep, other);
-        alert('Merged ' + n + ' records.');
+        alert(i18n.tr('Merged') + ' ' + n + ' ' + i18n.tr('records.'));
         render(container);
       });
     });

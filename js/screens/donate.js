@@ -1,5 +1,6 @@
 import { getSettings, saveDonation, newId, getCampaigns, detectAnomalies, getDonations, getBranches, adjustInventory, normalizeAllocations } from '../data.js';
 import { formatMoney, paiseFromBuffer, paiseToBuffer, isValidAmount } from '../format.js';
+import * as i18n from '../i18n.js';
 
 export const title = 'New donation';
 
@@ -167,7 +168,7 @@ export async function render(container) {
   if (voiceBtn) {
     voiceBtn.addEventListener('click', () => {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) { alert('Speech recognition not supported'); return; }
+      if (!SR) { alert(i18n.tr('Speech recognition not supported')); return; }
       const rec = new SR();
       rec.lang = 'en-PK';
       rec.onresult = (ev) => {
@@ -182,7 +183,7 @@ export async function render(container) {
   if (ocrBtn) {
     ocrBtn.addEventListener('click', async () => {
       const fileInput = container.querySelector('#photo');
-      if (!fileInput || !fileInput.files || !fileInput.files[0]) { alert('Select a photo first.'); return; }
+      if (!fileInput || !fileInput.files || !fileInput.files[0]) { alert(i18n.tr('Select a photo first.')); return; }
       ocrBtn.disabled = true;
       ocrBtn.textContent = 'OCR...';
       try {
@@ -197,8 +198,8 @@ export async function render(container) {
         const { data } = await window.Tesseract.recognize(fileInput.files[0], 'eng');
         const m = (data && data.text || '').match(/[\d.,]+/);
         if (m) { buffer = m[0]; amountInput.value = buffer; }
-        else alert('No number found.');
-      } catch (e) { alert('OCR failed: ' + (e && e.message ? e.message : e)); }
+        else alert(i18n.tr('No number found.'));
+      } catch (e) { alert(i18n.tr('OCR failed') + ': ' + (e && e.message ? e.message : e)); }
       finally { ocrBtn.disabled = false; ocrBtn.textContent = 'OCR amount from photo'; }
     });
   }
@@ -258,7 +259,7 @@ export async function render(container) {
     const tenMin = 10 * 60 * 1000;
     const now = Date.now();
     const dup = recent.find((x) => (now - Date.parse(x.createdAt)) < tenMin);
-    if (dup && !confirm('A similar donation was recorded recently. Save anyway?')) return;
+    if (dup && !confirm(i18n.tr('A similar donation was recorded recently. Save anyway?'))) return;
     if (splitCb2 && splitCb2.checked) {
       const allocSum = allocations.reduce((s, a) => s + (a.amount || 0), 0);
       if (allocSum !== paise && !confirm('Allocated total does not match donation amount. Save anyway?')) return;
@@ -289,7 +290,7 @@ export async function render(container) {
     buffer = '';
     // confirmation
     window.App && window.App.navigate('#/');
-    showToast('Donation saved');
+    showToast(i18n.tr('Donation saved'));
   });
 }
 

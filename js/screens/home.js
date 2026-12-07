@@ -1,5 +1,6 @@
 import { getDonations, getSettings, isBackupStale, getPledges, duePledges, getCampaigns, collectPledge } from '../data.js';
 import { formatMoney } from '../format.js';
+import * as i18n from '../i18n.js';
 
 export const title = 'Home';
 
@@ -79,13 +80,13 @@ export async function render(container) {
       const pledges = await getPledges();
       const pledge = pledges.find((x) => x.id === id);
       if (!pledge) return;
-      const amtStr = prompt('Amount to collect (Rs):', (pledge.amount / 100).toFixed(2));
+      const amtStr = prompt(i18n.tr('Amount to collect (Rs):'), (pledge.amount / 100).toFixed(2));
       if (amtStr === null) return;
       const amt = Math.round((parseFloat(amtStr) || 0) * 100);
-      if (amt <= 0) { alert('Invalid amount.'); return; }
-      const mode = prompt('Payment mode (cash/easypaisa/cheque):', 'cash') || 'cash';
+      if (amt <= 0) { alert(i18n.tr('Invalid amount.')); return; }
+      const mode = prompt(i18n.tr('Payment mode (cash/easypaisa/cheque):'), 'cash') || 'cash';
       await collectPledge(pledge, amt, mode.trim().toLowerCase());
-      alert('Pledge collected. Next due advanced.');
+      alert(i18n.tr('Pledge collected. Next due advanced.'));
       window.App && window.App.renderCurrent();
     });
   });
