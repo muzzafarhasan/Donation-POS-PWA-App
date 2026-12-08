@@ -1,11 +1,14 @@
-import { getDonations, getSettings, isBackupStale, getPledges, duePledges, getCampaigns, collectPledge, skipPledge } from '../data.js';
+import { getDonations, getSettings, isBackupStale, getPledges, duePledges, getCampaigns, collectPledge, skipPledge, getMembers, getMembersMap, resolveDonationMember } from '../data.js';
 import { formatMoney } from '../format.js';
 import * as i18n from '../i18n.js';
 
 export const title = 'Home';
 
 export async function render(container) {
-  const donations = await getDonations();
+  const rawDonations = await getDonations();
+  const members = await getMembers();
+  const memberMap = getMembersMap(members);
+  const donations = rawDonations.map((d) => ({ ...d, donorName: resolveDonationMember(memberMap, d).name }));
   const settings = await getSettings();
   const pledges = await getPledges();
   const campaigns = await getCampaigns();

@@ -1,4 +1,4 @@
-import { getDonations, getCampaigns, getSettings } from '../data.js';
+import { getDonations, getCampaigns, getSettings, getMembers, getMembersMap, resolveDonationMember } from '../data.js';
 import { formatMoney } from '../format.js';
 
 export const title = 'Reports';
@@ -8,7 +8,10 @@ let to = '';
 let campFilter = '';
 
 export async function render(container) {
-  const all = await getDonations();
+  const raw = await getDonations();
+  const members = await getMembers();
+  const memberMap = getMembersMap(members);
+  const all = raw.map((d) => ({ ...d, donorName: resolveDonationMember(memberMap, d).name }));
   const campaigns = await getCampaigns();
   const settings = await getSettings();
   const filtered = all.filter((d) => {

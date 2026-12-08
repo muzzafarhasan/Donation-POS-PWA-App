@@ -1,4 +1,4 @@
-import { findDonationByCode } from '../data.js';
+import { findDonationByCode, getMembers, getMembersMap, resolveDonationMember } from '../data.js';
 import { formatMoney } from '../format.js';
 
 export const title = 'Verify receipt';
@@ -12,6 +12,15 @@ export async function render(container) {
     const local = await findDonationByCode(code);
     const verified = payload ? await verifyPayload(payload) : null;
     const d = local || (verified && verified.ok ? verified.data : null);
+    let memberInfo = '';
+    if (d) {
+      try {
+        const ms = await getMembers();
+        const mm = getMembersMap(ms);
+        const m = resolveDonationMember(mm, d);
+        memberInfo = `<tr><th>Contact no</th><td>${escapeHtml(m.contactNo || '—')}</td></tr><tr><th>ID card no</th><td>${escapeHtml(m.idCardNo || '—')}</td></tr>`;
+      } catch (e) { memberInfo = ''; }
+    }
     if (d) {
       const offline = !local && verified && verified.ok;
       resultHtml = `
@@ -19,6 +28,7 @@ export async function render(container) {
           <h2 class="h5 text-success">Verified${offline ? ' <span class="badge bg-success">offline signature</span>' : ''}</h2>
           <table class="table table-sm">
             <tr><th>Donor</th><td>${escapeHtml(d.donorName || 'Anonymous')}</td></tr>
+            ${memberInfo}
             <tr><th>Amount</th><td>${formatMoney(d.amount)}</td></tr>
             <tr><th>Purpose</th><td>${escapeHtml(d.purpose || '')}</td></tr>
             <tr><th>Date</th><td>${escapeHtml((d.createdAt||'').slice(0,10))}</td></tr>

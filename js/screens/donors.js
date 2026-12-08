@@ -1,4 +1,4 @@
-import { getDonations, donorSimilarity, mergeDonors, donorTier, getSettings } from '../data.js';
+import { getDonations, donorSimilarity, mergeDonors, donorTier, getSettings, getMembers, getMembersMap, resolveDonationMember } from '../data.js';
 import { formatMoney } from '../format.js';
 import { aggregateDonors } from '../data.js';
 import * as i18n from '../i18n.js';
@@ -6,9 +6,14 @@ import * as i18n from '../i18n.js';
 export const title = 'Donors';
 
 let query = '';
+let currentMemberMap = new Map();
 
 export async function render(container) {
-  const donations = await getDonations();
+  const donationsRaw = await getDonations();
+  const members = await getMembers();
+  const memberMap = getMembersMap(members);
+  currentMemberMap = memberMap;
+  const donations = donationsRaw.map((d) => ({ ...d, donorName: resolveDonationMember(memberMap, d).name }));
   const donors = aggregateDonors(donations, query);
   container.innerHTML = `
     <div class="container py-3">
@@ -71,6 +76,7 @@ function showDonor(d) {
           </div>
           <div class="modal-body">
             <div class="mb-2"><strong>${i18n.tr('Total:')}</strong> ${formatMoney(d.total)} &nbsp; <strong>${i18n.tr('Count:')}</strong> ${d.count} &nbsp; <span class="badge bg-secondary">${escapeHtml(donorTier(d.total))}</span></div>
+            ${(() => { const m = d.donations && d.donations.length ? resolveDonationMember(currentMemberMap, d.donations[0]) : null; if (!m) return ''; return `<div class="mb-2 small text-muted">Contact: ${escapeHtml(m.contactNo || '—')} · ID card: ${escapeHtml(m.idCardNo || '—')}</div>`; })()}
             <ul class="list-group">
               ${d.donations.slice().sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||'')).map((x)=>`
                 <li class="list-group-item d-flex justify-content-between">

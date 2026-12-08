@@ -1,6 +1,7 @@
 // Single data module wrapping localForage. Screens never touch localForage directly.
 
 const donationsStore = localforage.createInstance({ name: 'DonationPOS', storeName: 'donations' });
+const membersStore = localforage.createInstance({ name: 'DonationPOS', storeName: 'members' });
 const settingsStore = localforage.createInstance({ name: 'DonationPOS', storeName: 'settings' });
 const auditStore = localforage.createInstance({ name: 'DonationPOS', storeName: 'audit' });
 const pledgesStore = localforage.createInstance({ name: 'DonationPOS', storeName: 'pledges' });
@@ -83,6 +84,7 @@ export async function getDonations() {
       id: d.id,
       amount: d.amount,
       donorName: typeof d.donorName === 'string' ? d.donorName : '',
+      memberId: typeof d.memberId === 'string' ? d.memberId : '',
       purpose: typeof d.purpose === 'string' ? d.purpose : 'General',
       mode: typeof d.mode === 'string' ? (d.mode === 'upi' ? 'easypaisa' : d.mode) : 'cash',
       note: typeof d.note === 'string' ? d.note : '',
@@ -559,6 +561,100 @@ export async function decryptBackup(payload, passphrase) {
   const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' }, keyMat, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
   const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
   return JSON.parse(new TextDecoder().decode(pt));
+}
+
+// ---------- Members ----------
+const WALKIN_MEMBER_ID = 'walkin';
+export async function getMembers() {
+  const list = await safeGet(membersStore, 'list', []);
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const m of list) {
+    if (!m || typeof m !== 'object') continue;
+    if (typeof m.id !== 'string' || !m.id) continue;
+    out.push({
+      id: m.id,
+      name: typeof m.name === 'string' ? m.name : '',
+      contactNo: typeof m.contactNo === 'string' ? m.contactNo : '',
+      idCardNo: typeof m.idCardNo === 'string' ? m.idCardNo : '',
+      createdAt: typeof m.createdAt === 'string' ? m.createdAt : new Date().toISOString(),
+    });
+  }
+  // ensure Walk-in default member exists
+  if (!out.some((m) => m.id === WALKIN_MEMBER_ID)) {
+    const walkin = { id: WALKIN_MEMBER_ID, name: 'Walk-in', contactNo: '', idCardNo: '', createdAt: new Date().toISOString() };
+    out.unshift(walkin);
+    await membersStore.setItem('list', out);
+  }
+  return out;
+}
+
+export async function getMember(id) {
+  const list = await getMembers();
+  return list.find((m) => m.id === id) || null;
+}
+
+export async function saveMember(member) {
+  const list = await getMembers();
+  const isNew = !member.id || !list.some((m) => m.id === member.id);
+  const id = member.id || newId();
+  // uniqueness: contact no and id card no
+  const contact = (member.contactNo || '').trim();
+  const idcard = (member.idCardNo || '').trim();
+  if (contact) {
+    const dup = list.find((m) => m.id !== id && (m.contactNo || '').trim() === contact);
+    if (dup) throw new Error('Contact number already registered.');
+  }
+  if (idcard) {
+    const dup = list.find((m) => m.id !== id && (m.idCardNo || '').trim() === idcard);
+    if (dup) throw new Error('ID card number already registered.');
+  }
+  const next = {
+    id,
+    name: (member.name || '').trim() || 'Unnamed',
+    contactNo: contact,
+    idCardNo: idcard,
+    createdAt: member.createdAt || new Date().toISOString(),
+  };
+  const idx = list.findIndex((m) => m.id === id);
+  if (idx >= 0) list[idx] = next; else list.push(next);
+  await membersStore.setItem('list', list);
+  return next;
+}
+
+export async function deleteMember(id) {
+  if (id === WALKIN_MEMBER_ID) return false;
+  const list = await getMembers();
+  const filtered = list.filter((m) => m.id !== id);
+  if (filtered.length === list.length) return false;
+  await membersStore.setItem('list', filtered);
+  return true;
+}
+
+export const WALKIN_MEMBER = WALKIN_MEMBER_ID;
+
+export function getMembersMap(members) {
+  const map = new Map();
+  for (const m of (members || [])) map.set(m.id, m);
+  return map;
+}
+
+export function resolveDonationMember(membersOrMap, donation) {
+  const map = membersOrMap instanceof Map ? membersOrMap : getMembersMap(membersOrMap);
+  const d = donation || {};
+  if (d.memberId) {
+    const m = map.get(d.memberId);
+    if (m) return m;
+    return { id: WALKIN_MEMBER_ID, name: 'Walk-in', contactNo: '', idCardNo: '' };
+  }
+  // legacy: try to find a member by name
+  const name = (d.donorName || '').trim().toLowerCase();
+  if (name) {
+    for (const m of map.values()) {
+      if ((m.name || '').trim().toLowerCase() === name) return m;
+    }
+  }
+  return { id: d.memberId || '', name: d.donorName || 'Walk-in', contactNo: '', idCardNo: '' };
 }
 
 // ---------- Aggregates ----------

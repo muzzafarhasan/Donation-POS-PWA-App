@@ -1,4 +1,4 @@
-import { getDonations, getSettings, exportBackup, validateBackup, applyBackup, clearAll, updateSettings, encryptBackup, decryptBackup, loadSampleData, getCampaigns, saveCampaign, deleteCampaign, getPledges, savePledge, deletePledge, collectPledge, skipPledge, togglePledge, getRoles, saveRole, deleteRole, verifyAudit, verifyDonations, importDonationsFromRows, parseCSV, reconcileSettlements, getShifts, startShift, endShift, getExpenses, saveExpense, deleteExpense, getInventory, adjustInventory, getBranches, saveBranches } from '../data.js';
+import { getDonations, getSettings, exportBackup, validateBackup, applyBackup, clearAll, updateSettings, encryptBackup, decryptBackup, loadSampleData, getCampaigns, saveCampaign, deleteCampaign, getPledges, savePledge, deletePledge, collectPledge, skipPledge, togglePledge, getRoles, saveRole, deleteRole, verifyAudit, verifyDonations, importDonationsFromRows, parseCSV, reconcileSettlements, getShifts, startShift, endShift, getExpenses, saveExpense, deleteExpense, getInventory, adjustInventory, getBranches, saveBranches, getMembers, getMembersMap, resolveDonationMember } from '../data.js';
 import { formatMoney } from '../format.js';
 import { isBackupStale } from '../data.js';
 import * as cloudBackup from '../cloudBackup.js';
@@ -83,11 +83,11 @@ export async function render(container) {
         <div class="card-body">
           <h2 class="h6 mb-2">Shifts</h2>
           <div id="shifts-list" class="mb-2 small"></div>
-          <div class="input-group mb-2">
+          <div id="shift-start-group" class="input-group mb-2">
             <input type="text" class="form-control" id="shift-cashier" placeholder="Cashier name">
             <button class="btn btn-outline-primary" id="shift-start" type="button">Start shift</button>
           </div>
-          <div class="input-group">
+          <div id="shift-end-group" class="input-group" style="display:none">
             <input type="number" step="0.01" class="form-control" id="shift-counted" placeholder="Counted cash (Rs)">
             <button class="btn btn-outline-secondary" id="shift-end" type="button">End last shift</button>
           </div>
@@ -469,6 +469,11 @@ export async function render(container) {
     const el = container.querySelector('#shifts-list');
     if (!el) return;
     el.innerHTML = shifts.slice().reverse().map((s) => `<div>${escapeHtml(s.cashier)}: ${new Date(s.startedAt).toLocaleString()}${s.endedAt ? ' → ' + new Date(s.endedAt).toLocaleString() + ' (variance ' + (s.variance/100).toFixed(2) + ')' : ' (open)'}</div>`).join('') || 'No shifts.';
+    const open = shifts.slice().reverse().find((s) => !s.endedAt);
+    const startGroup = container.querySelector('#shift-start-group');
+    const endGroup = container.querySelector('#shift-end-group');
+    if (startGroup) startGroup.style.display = open ? 'none' : '';
+    if (endGroup) endGroup.style.display = open ? '' : 'none';
   }
   await renderShifts();
   container.querySelector('#shift-start').addEventListener('click', async () => {
@@ -550,7 +555,10 @@ export async function render(container) {
 
   // CSV export
   container.querySelector('#export-csv-btn').addEventListener('click', async () => {
-    const rows = await getDonations();
+    const raw = await getDonations();
+    const members = await getMembers();
+    const memberMap = getMembersMap(members);
+    const rows = raw.map((d) => ({ ...d, donorName: resolveDonationMember(memberMap, d).name }));
     const header = ['id','date','donor','amount_paise','purpose','mode','note'];
     const lines = [header.join(',')];
     for (const d of rows) {

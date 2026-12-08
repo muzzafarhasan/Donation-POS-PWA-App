@@ -1,4 +1,4 @@
-import { getSettings, saveDonation, newId, getCampaigns, detectAnomalies, getDonations, getBranches, adjustInventory, normalizeAllocations } from '../data.js';
+import { getSettings, saveDonation, newId, getCampaigns, detectAnomalies, getDonations, getBranches, adjustInventory, normalizeAllocations, getMembers } from '../data.js';
 import { formatMoney, paiseFromBuffer, paiseToBuffer, isValidAmount } from '../format.js';
 import * as i18n from '../i18n.js';
 
@@ -23,6 +23,15 @@ export async function render(container) {
                      <button type="button" class="btn btn-outline-secondary quick" data-amt="100000">+Rs 1000</button>
                      <button type="button" class="btn btn-outline-secondary quick" data-amt="500000">+Rs 5000</button>
         </div>
+        <div class="num-pad mb-3" id="num-pad">
+          <div class="d-grid gap-2" style="grid-template-columns: repeat(4, 1fr);">
+            ${[1,2,3,4,5,6,7,8,9].map((n) => `<button type="button" class="btn btn-outline-primary num-key" data-key="${n}">${n}</button>`).join('')}
+            <button type="button" class="btn btn-outline-primary num-key" data-key="0">0</button>
+            <button type="button" class="btn btn-outline-primary num-key" data-key=".">.</button>
+            <button type="button" class="btn btn-outline-warning num-key" data-action="back">⌫</button>
+          </div>
+          <button type="button" class="btn btn-outline-danger num-key w-100 mt-2" data-action="clear">Clear</button>
+        </div>
         <div class="mb-3">
           <label for="dtype" class="form-label">Donation type</label>
           <select class="form-select" id="dtype">
@@ -36,13 +45,10 @@ export async function render(container) {
           <label class="form-label">Quantity</label>
           <input type="number" class="form-control" id="quantity" value="1" min="1">
         </div>
-        <div class="mb-2">
-          <button type="button" class="btn btn-outline-secondary btn-sm" id="voice-btn">🎤 Voice amount <span class="badge bg-secondary ms-1">Experimental</span></button>
-          <div class="small text-muted mb-2">Experimental: uses browser speech recognition; may not be available on all devices.</div>
-        </div>
         <div class="mb-3">
-          <label for="donor" class="form-label">Donor name (optional)</label>
-          <input type="text" class="form-control" id="donor" autocomplete="name">
+          <label for="donor-member" class="form-label">Member</label>
+          <select class="form-select" id="donor-member"></select>
+          <div class="small text-muted mt-1">Defaults to "Walk-in" if no member is selected.</div>
         </div>
         <div class="mb-3">
           <label for="purpose" class="form-label">Purpose</label>
@@ -69,7 +75,6 @@ export async function render(container) {
         <div class="mb-3">
                      <label for="photo" class="form-label">Photo of receipt/slip (optional)</label>
           <input type="file" accept="image/*" capture="environment" class="form-control" id="photo">
-          <button type="button" class="btn btn-outline-secondary btn-sm mt-1" id="ocr-btn">OCR amount from photo <span class="badge bg-warning text-dark">Experimental</span></button>
         </div>
         <div class="mb-3">
           <label class="form-label">Payment mode</label>
@@ -147,62 +152,26 @@ export async function render(container) {
       updateAllocSum();
     });
   }
-  // update total display when amount changes
-  const amountInput2 = container.querySelector('#amount');
-  if (amountInput2) amountInput2.addEventListener('input', () => { buffer = amountInput2.value; updateAllocSum(); });
   const branches = await getBranches();
   const branchSel = container.querySelector('#branch');
   if (branchSel) {
     branchSel.innerHTML = branches.map((b) => `<option value="${escapeAttr(b)}">${escapeHtml(b)}</option>`).join('');
   }
+  const members = await getMembers();
+  const memberSel = container.querySelector('#donor-member');
+  if (memberSel) {
+    memberSel.innerHTML = members.map((m) => `<option value="${escapeAttr(m.id)}"${m.id === 'walkin' ? ' selected' : ''}>${escapeHtml(m.name)}${m.contactNo ? ' · ' + escapeHtml(m.contactNo) : ''}</option>`).join('');
+  }
   const amountInput = container.querySelector('#amount');
-  amountInput.addEventListener('input', (e) => {
-    buffer = e.target.value;
+  amountInput.addEventListener('input', () => {
+    buffer = amountInput.value;
+    updateAllocSum();
   });
   const dtypeSel = container.querySelector('#dtype');
   const inkindFields = container.querySelector('#inkind-fields');
   if (dtypeSel) dtypeSel.addEventListener('change', () => {
     if (inkindFields) inkindFields.style.display = dtypeSel.value === 'inkind' ? '' : 'none';
   });
-  const voiceBtn = container.querySelector('#voice-btn');
-  if (voiceBtn) {
-    voiceBtn.addEventListener('click', () => {
-      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) { alert(i18n.tr('Speech recognition not supported')); return; }
-      const rec = new SR();
-      rec.lang = 'en-PK';
-      rec.onresult = (ev) => {
-        const t = ev.results[0][0].transcript;
-        const m = t.match(/[\d.,]+/);
-        if (m) { buffer = m[0]; amountInput.value = buffer; }
-      };
-      rec.start();
-    });
-  }
-  const ocrBtn = container.querySelector('#ocr-btn');
-  if (ocrBtn) {
-    ocrBtn.addEventListener('click', async () => {
-      const fileInput = container.querySelector('#photo');
-      if (!fileInput || !fileInput.files || !fileInput.files[0]) { alert(i18n.tr('Select a photo first.')); return; }
-      ocrBtn.disabled = true;
-      ocrBtn.textContent = i18n.tr('OCR...');
-      try {
-        if (!window.Tesseract) {
-          await new Promise((res, rej) => {
-            const s = document.createElement('script');
-            s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
-            s.onload = res; s.onerror = rej;
-            document.head.appendChild(s);
-          });
-        }
-        const { data } = await window.Tesseract.recognize(fileInput.files[0], 'eng');
-        const m = (data && data.text || '').match(/[\d.,]+/);
-        if (m) { buffer = m[0]; amountInput.value = buffer; }
-        else alert(i18n.tr('No number found.'));
-      } catch (e) { alert(i18n.tr('OCR failed') + ': ' + (e && e.message ? e.message : e)); }
-      finally { ocrBtn.disabled = false; ocrBtn.textContent = i18n.tr('OCR amount from photo'); }
-    });
-  }
   container.querySelectorAll('.quick').forEach((btn) => {
     btn.addEventListener('click', () => {
       const add = parseInt(btn.dataset.amt, 10);
@@ -210,6 +179,25 @@ export async function render(container) {
       const base = Number.isInteger(cur) ? cur : 0;
       buffer = paiseToBuffer(base + add);
       amountInput.value = buffer;
+      updateAllocSum();
+    });
+  });
+  container.querySelectorAll('.num-key').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const action = btn.dataset.action;
+      if (action === 'clear') {
+        buffer = '';
+      } else if (action === 'back') {
+        buffer = buffer.slice(0, -1);
+      } else {
+        const key = btn.dataset.key;
+        // prevent multiple decimals
+        if (key === '.' && buffer.includes('.')) return;
+        buffer += key;
+      }
+      amountInput.value = buffer;
+      buffer = amountInput.value;
+      updateAllocSum();
     });
   });
   container.querySelector('#donate-form').addEventListener('submit', async (e) => {
@@ -225,7 +213,10 @@ export async function render(container) {
     const donationType = container.querySelector('#dtype') ? container.querySelector('#dtype').value : 'cash';
     const item = container.querySelector('#item') ? container.querySelector('#item').value.trim() : '';
     const quantity = container.querySelector('#quantity') ? (parseInt(container.querySelector('#quantity').value, 10) || 1) : 1;
-    const donor = container.querySelector('#donor').value.trim();
+    const memberSel2 = container.querySelector('#donor-member');
+    const memberId = memberSel2 ? memberSel2.value : 'walkin';
+    const member = (await (await import('../data.js')).getMembers()).find((m) => m.id === memberId) || { id: 'walkin', name: 'Walk-in' };
+    const donor = member.name || 'Walk-in';
     const purpose = container.querySelector('#purpose').value;
     const mode = container.querySelector('input[name="mode"]:checked').value;
     const note = container.querySelector('#note').value.trim();
@@ -268,6 +259,7 @@ export async function render(container) {
       id: newId(),
       amount: paise,
       donorName: donor,
+      memberId: memberId,
       purpose,
       mode,
       note,

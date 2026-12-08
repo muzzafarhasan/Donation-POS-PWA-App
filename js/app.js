@@ -155,6 +155,7 @@ async function biometricUnlock() {
 // - Without a recovery-code hash (registered before recovery codes existed),
 //   a clearly marked one-time migration verifies biometrics once, creates a
 //   recovery code and shows it before a new PIN is set.
+export { biometricUnlock, showPinLock };
 function showPinLock() {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
@@ -433,15 +434,16 @@ window.addEventListener('DOMContentLoaded', async () => {
     document.dispatchEvent(new CustomEvent('installavailable'));
   });
   // register routes
-  const [home, donate, receipts, donors, till, reports, settings, verify] = await Promise.all([
+  const [home, donate, receipts, donors, members, till, reports, settings, verify] = await Promise.all([
     import('./screens/home.js'), import('./screens/donate.js'), import('./screens/receipts.js'),
-    import('./screens/donors.js'), import('./screens/till.js'), import('./screens/reports.js'),
+    import('./screens/donors.js'), import('./screens/members.js'), import('./screens/till.js'), import('./screens/reports.js'),
     import('./screens/settings.js'), import('./screens/verify.js'),
   ]);
   registerRoute('#/', home);
   registerRoute('#/donate', donate);
   registerRoute('#/receipts', receipts);
   registerRoute('#/donors', donors);
+  registerRoute('#/members', members);
   registerRoute('#/till', till);
   registerRoute('#/reports', reports);
   registerRoute('#/settings', settings);

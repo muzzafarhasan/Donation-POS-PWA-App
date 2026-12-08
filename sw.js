@@ -1,4 +1,4 @@
-const VERSION = '1.1.14';
+const VERSION = '1.1.20';
 const CACHE_NAME = 'donation-pos-' + VERSION;
 const SHELL_ASSETS = [
   './',
@@ -15,6 +15,7 @@ const SHELL_ASSETS = [
   './js/screens/donate.js',
   './js/screens/receipts.js',
   './js/screens/donors.js',
+  './js/screens/members.js',
   './js/screens/till.js',
   './js/screens/reports.js',
   './js/screens/settings.js',

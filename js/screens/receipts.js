@@ -1,4 +1,4 @@
-import { getDonations, deleteDonation, getSettings, saveDonation, refundDonation } from '../data.js';
+import { getDonations, deleteDonation, getSettings, saveDonation, refundDonation, getMembers, getMembersMap, resolveDonationMember } from '../data.js';
 import { formatMoney } from '../format.js';
 import * as i18n from '../i18n.js';
 
@@ -8,10 +8,14 @@ let search = '';
 let from = '';
 let to = '';
 let lastDeleted = null;
+let currentMemberMap = new Map();
 let undoTimer = null;
 
 export async function render(container) {
-  const all = await getDonations();
+  const raw = await getDonations();
+  const members = await getMembers();
+  currentMemberMap = getMembersMap(members);
+  const all = raw.map((d) => ({ ...d, donorName: resolveDonationMember(currentMemberMap, d).name }));
   const filtered = all.filter((d) => {
     const q = search.toLowerCase();
     const matchQ = !q || (d.donorName || '').toLowerCase().includes(q) || (d.purpose || '').toLowerCase().includes(q) || (d.note || '').toLowerCase().includes(q);
@@ -88,6 +92,7 @@ async function viewReceipt(d) {
             </div>
             <table class="table table-sm">
               <tr><th>${i18n.tr('Donor')}</th><td>${escapeHtml(d.donorName || 'Anonymous')}</td></tr>
+              ${(() => { const m = resolveDonationMember(currentMemberMap, d); return `<tr><th>${i18n.tr('Contact no')}</th><td>${escapeHtml(m.contactNo || '—')}</td></tr><tr><th>${i18n.tr('ID card no')}</th><td>${escapeHtml(m.idCardNo || '—')}</td></tr>`; })()}
               <tr><th>${i18n.tr('Amount')}</th><td>${formatMoney(d.amount)}</td></tr>
               <tr><th>${i18n.tr('Purpose')}</th><td>${escapeHtml(d.purpose || '')}</td></tr>
               <tr><th>${i18n.tr('Mode')}</th><td>${escapeHtml(d.mode || '')}</td></tr>
@@ -242,7 +247,7 @@ function verifyUrlFor(d, code) {
 
 export function buildVerifyPayload(d) {
   const data = {
-    id: d.id, amount: d.amount, donorName: d.donorName || '', purpose: d.purpose || '',
+    id: d.id, amount: d.amount, donorName: d.donorName || '', memberId: d.memberId || '', purpose: d.purpose || '',
     mode: d.mode || '', createdAt: d.createdAt || '', campaignId: d.campaignId || '',
     donationType: d.donationType || 'cash', item: d.item || '',
     chainPrev: d.chainPrev || '', chainHash: d.chainHash || '',
