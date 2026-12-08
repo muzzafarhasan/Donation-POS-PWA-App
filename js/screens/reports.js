@@ -1,4 +1,4 @@
-import { getDonations, getCampaigns } from '../data.js';
+import { getDonations, getCampaigns, getSettings } from '../data.js';
 import { formatMoney } from '../format.js';
 
 export const title = 'Reports';
@@ -10,6 +10,7 @@ let campFilter = '';
 export async function render(container) {
   const all = await getDonations();
   const campaigns = await getCampaigns();
+  const settings = await getSettings();
   const filtered = all.filter((d) => {
     const date = (d.createdAt || '').slice(0, 10);
     if (from && date < from) return false;
@@ -113,6 +114,11 @@ export async function render(container) {
 
   container.innerHTML = `
     <div class="container py-3">
+      <div class="print-header">
+        ${settings.receiptLogo ? `<img src="${escapeAttr(settings.receiptLogo)}" alt="">` : ''}
+        <div class="print-org">${escapeHtml(settings.orgName || 'Donation POS')}</div>
+        <div class="print-sub">Donations report${from || to ? ` · ${escapeHtml(from || '…')} to ${escapeHtml(to || '…')}` : ''}</div>
+      </div>
       <div class="row g-2 mb-3">
         <div class="col-6">
           <input type="date" class="form-control" id="from" value="${escapeAttr(from)}">

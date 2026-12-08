@@ -139,6 +139,16 @@ body { padding-bottom: env(safe-area-inset-bottom); }
 .form-check-input:checked { background-color: var(--accent); border-color: var(--accent); }
 .invalid-feedback { font-size: 0.82rem; }
 
+/* Mobile safety: nothing may push the form wider than the screen */
+.container { max-width: 100%; }
+.app-main { overflow-x: clip; }
+.form-control, .form-select, textarea, input { max-width: 100%; }
+.form-check { min-width: 0; }
+.form-check-label { min-width: 0; overflow-wrap: anywhere; }
+.alloc-row { display: flex; align-items: center; gap: 0.5rem; }
+.alloc-name { flex: 1 1 auto; min-width: 0; }
+.alloc-amt { flex: 0 0 96px; width: 96px; }
+
 /* Text helpers */
 .text-muted { color: var(--muted) !important; }
 .display-5 { font-weight: 700; letter-spacing: -0.02em; }
@@ -232,11 +242,33 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 }
 
 /* Print */
+.print-header { display: none; }
 @media print {
   .app-header, .app-nav, .btn, #app-toast, #undo-toast { display: none !important; }
   body { background: #fff; color: #000; }
   .card { box-shadow: none; border: 1px solid #ccc; }
+  .print-header { display: block; text-align: center; margin-bottom: 12px; }
+  .print-header img { max-width: 140px; max-height: 70px; object-fit: contain; }
+  .print-header .print-org { font-size: 1.05rem; font-weight: 700; }
+  .print-header .print-sub { color: #555; font-size: 0.8rem; }
 }
+
+/* Logo preview (settings) */
+.logo-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 96px;
+  width: 96px;
+  height: 96px;
+  padding: 6px;
+  background: var(--bg);
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  text-align: center;
+}
+.logo-preview img { max-width: 100%; max-height: 100%; object-fit: contain; }
 
 /* Cash denomination counter */
 .denom-grid {

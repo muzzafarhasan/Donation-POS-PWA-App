@@ -1,9 +1,10 @@
 import { onDataChange } from './data.js';
 import * as i18n from './i18n.js';
 import { getSettings, updateSettings, hashPin } from './data.js';
+import * as lockRecovery from './lockRecovery.js';
 import * as format from './format.js';
 
-export const VERSION = '1.1.11';
+export const VERSION = '1.1.14';
 
 const routes = new Map();
 let currentCleanup = null;
@@ -147,55 +148,159 @@ async function biometricUnlock() {
   } catch (e) { return false; }
 }
 
-function showPinLock(pin) {
+// The lock screen never offers an unverified PIN reset.
+// - A PIN unlocks directly.
+// - Without a PIN, the stored recovery-code hash is required before a new PIN
+//   can be set.
+// - Without a recovery-code hash (registered before recovery codes existed),
+//   a clearly marked one-time migration verifies biometrics once, creates a
+//   recovery code and shows it before a new PIN is set.
+function showPinLock() {
   return new Promise((resolve) => {
-    const hasPin = !!pin;
     const overlay = document.createElement('div');
     overlay.id = 'pin-lock';
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:var(--bs-body-bg,#fff);display:flex;align-items:center;justify-content:center;';
-    overlay.innerHTML = `
-      <div class="card shadow p-4" style="max-width:340px;width:90%;">
-        <h2 class="h5 text-center mb-3">${hasPin ? i18n.tr('Enter PIN') : i18n.tr('Set a recovery PIN')}</h2>
-        ${hasPin
-          ? '<input type="password" inputmode="numeric" class="form-control form-control-lg text-center" id="pin-input" autocomplete="off">'
-          : '<p class="small text-muted text-center">' + i18n.tr('Biometric unlock is unavailable. Set a 4-8 digit recovery PIN to continue.') + '</p><input type="password" inputmode="numeric" class="form-control form-control-lg text-center" id="pin-new" autocomplete="off">'}
-        <div class="text-danger small mt-2 text-center" id="pin-err"></div>
-        <button class="btn btn-primary w-100 mt-3" id="${hasPin ? 'pin-ok' : 'pin-set'}">${hasPin ? i18n.tr('Unlock') : i18n.tr('Set PIN & unlock')}</button>
-        ${hasBiometric() ? '<button class="btn btn-outline-secondary w-100 mt-2" id="pin-bio">' + i18n.tr('Unlock with biometrics') + '</button>' : ''}
-      </div>`;
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:var(--bs-body-bg,#fff);display:flex;align-items:center;justify-content:center;padding:16px;';
+    overlay.innerHTML = '<div class="card shadow p-4" id="pin-card" style="max-width:380px;width:100%;"></div>';
     document.body.appendChild(overlay);
-    const err = overlay.querySelector('#pin-err');
-    const bio = overlay.querySelector('#pin-bio');
+    const card = overlay.querySelector('#pin-card');
+    const tr = (k) => i18n.tr(k);
     const finish = () => { sessionStorage.setItem('dp_unlocked', '1'); overlay.remove(); resolve(); };
-    if (hasPin) {
-      const input = overlay.querySelector('#pin-input');
-      const ok = overlay.querySelector('#pin-ok');
-      const tryUnlock = async () => {
-        const h = await hashPin(input.value.trim());
-        if (h && h === pin) finish();
-        else { err.textContent = i18n.tr('Incorrect PIN'); input.value = ''; input.focus(); }
-      };
-      ok.addEventListener('click', tryUnlock);
-      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') tryUnlock(); });
-      setTimeout(() => input.focus(), 50);
-    } else {
-      const input = overlay.querySelector('#pin-new');
-      const set = overlay.querySelector('#pin-set');
-      const setPin = async () => {
+    let step = 'pin';
+    let issuedCode = '';
+
+    const err = (msg) => { const el = card.querySelector('#pin-err'); if (el) el.textContent = msg || ''; };
+
+    function issuedCodeBox() {
+      if (!issuedCode) return '';
+      return `<div class="alert alert-info py-2 small mt-3 mb-0">
+        <div>${tr('Store this recovery code somewhere safe. It is shown only once and only its hash is saved.')}</div>
+        <code class="d-block my-1" id="pin-issued-code">${issuedCode}</code>
+        <button class="btn btn-outline-primary btn-sm" id="pin-issued-copy" type="button">${tr('Copy code')}</button>
+      </div>`;
+    }
+
+    function bindIssuedCode() {
+      const copy = card.querySelector('#pin-issued-copy');
+      if (!copy) return;
+      copy.addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(issuedCode); copy.textContent = tr('Copied.'); }
+        catch (e) { copy.textContent = tr('Select and copy the code.'); }
+      });
+    }
+
+    async function draw() {
+      const s = await getSettings();
+      const bio = hasBiometric();
+      if (!s.pin) {
+        if (step === 'pin' || step === 'recovery' || step === 'migrate') {
+          step = s.bioRecoveryHash ? 'recovery' : (bio ? 'migrate' : 'blocked');
+        }
+      } else if (step === 'blocked') {
+        step = 'pin';
+      }
+      const errLine = '<div class="text-danger small mt-2 text-center" id="pin-err"></div>';
+
+      if (step === 'pin') {
+        card.innerHTML = `
+          <h2 class="h5 text-center mb-3">${tr('Enter PIN')}</h2>
+          <input type="password" inputmode="numeric" class="form-control form-control-lg text-center" id="lock-pin-input" autocomplete="off">
+          ${errLine}
+          <button class="btn btn-primary w-100 mt-3" id="pin-ok">${tr('Unlock')}</button>
+          ${bio ? `<button class="btn btn-outline-secondary w-100 mt-2" id="pin-bio">${tr('Unlock with biometrics')}</button>` : ''}
+          ${s.bioRecoveryHash ? `<button class="btn btn-link btn-sm w-100 mt-1" id="pin-forgot">${tr('Forgot PIN? Use recovery code')}</button>` : ''}`;
+        const input = card.querySelector('#lock-pin-input');
+        const tryUnlock = async () => {
+          const h = await hashPin(input.value.trim());
+          if (h && h === s.pin) finish();
+          else { err(tr('Incorrect PIN')); input.value = ''; input.focus(); }
+        };
+        card.querySelector('#pin-ok').addEventListener('click', tryUnlock);
+        input.addEventListener('keydown', (e) => { if (e.key === 'Enter') tryUnlock(); });
+        const bioBtn = card.querySelector('#pin-bio');
+        if (bioBtn) bioBtn.addEventListener('click', async () => {
+          if (await biometricUnlock()) finish();
+          else err(tr('Biometric unlock failed.'));
+        });
+        const forgot = card.querySelector('#pin-forgot');
+        if (forgot) forgot.addEventListener('click', () => { step = 'recovery'; draw(); });
+        setTimeout(() => input.focus(), 50);
+        return;
+      }
+
+      if (step === 'recovery') {
+        card.innerHTML = `
+          <h2 class="h5 text-center mb-2">${tr('Recovery code required')}</h2>
+          <p class="small text-muted text-center mb-2">${tr('Biometric-only unlock no longer allows an unverified PIN reset. Enter the recovery code shown when biometrics were registered to set a new PIN.')}</p>
+          <input type="text" class="form-control text-center text-uppercase" id="rec-input" placeholder="DPOS-XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false">
+          ${errLine}
+          <button class="btn btn-primary w-100 mt-3" id="rec-ok">${tr('Verify code')}</button>
+          ${bio ? `<button class="btn btn-outline-secondary w-100 mt-2" id="rec-bio">${tr('Unlock with biometrics')}</button>` : ''}
+          ${s.pin ? `<button class="btn btn-link btn-sm w-100 mt-1" id="rec-back">${tr('Back to PIN')}</button>` : ''}`;
+        const input = card.querySelector('#rec-input');
+        const verify = async () => {
+          if (await lockRecovery.verifyRecoveryCode(input.value)) { step = 'newpin'; draw(); }
+          else { err(tr('Invalid recovery code.')); input.value = ''; input.focus(); }
+        };
+        card.querySelector('#rec-ok').addEventListener('click', verify);
+        input.addEventListener('keydown', (e) => { if (e.key === 'Enter') verify(); });
+        const bioBtn = card.querySelector('#rec-bio');
+        if (bioBtn) bioBtn.addEventListener('click', async () => {
+          if (await biometricUnlock()) finish();
+          else err(tr('Biometric unlock failed.'));
+        });
+        const back = card.querySelector('#rec-back');
+        if (back) back.addEventListener('click', () => { step = 'pin'; draw(); });
+        setTimeout(() => input.focus(), 50);
+        return;
+      }
+
+      if (step === 'migrate') {
+        card.innerHTML = `
+          <div class="alert alert-warning small py-2 mb-2">
+            <strong>${tr('One-time migration')}</strong>
+            <div>${tr('This device registered biometrics before recovery codes existed, so no recovery code is stored. There is no open PIN reset: verify with biometrics once to create a recovery code and set a new PIN.')}</div>
+          </div>
+          ${errLine}
+          <button class="btn btn-primary w-100 mt-2" id="mig-bio">${tr('Verify with biometrics')}</button>`;
+        card.querySelector('#mig-bio').addEventListener('click', async () => {
+          if (!(await biometricUnlock())) { err(tr('Biometric unlock failed.')); return; }
+          try {
+            issuedCode = await lockRecovery.issueRecoveryCode();
+            step = 'newpin';
+            await draw();
+          } catch (e) { err(tr('Could not create a recovery code.')); }
+        });
+        return;
+      }
+
+      if (step === 'blocked') {
+        card.innerHTML = `
+          <h2 class="h5 text-center mb-2">${tr('Locked')}</h2>
+          <p class="small text-muted text-center mb-0">${tr('No PIN or recovery code is set on this device, so the lock cannot be opened here.')}</p>`;
+        return;
+      }
+
+      card.innerHTML = `
+        <h2 class="h5 text-center mb-2">${tr('Set a new PIN')}</h2>
+        <p class="small text-muted text-center mb-2">${tr('A 4-8 digit PIN is required so the lock can be opened without biometrics.')}</p>
+        <input type="password" inputmode="numeric" class="form-control form-control-lg text-center" id="pin-new" autocomplete="off">
+        ${errLine}
+        <button class="btn btn-primary w-100 mt-3" id="pin-set">${tr('Set PIN & unlock')}</button>
+        ${issuedCodeBox()}`;
+      bindIssuedCode();
+      const input = card.querySelector('#pin-new');
+      const save = async () => {
         const val = input.value.trim();
-        if (!/^\d{4,8}$/.test(val)) { err.textContent = i18n.tr('PIN must be 4-8 digits.'); input.focus(); return; }
+        if (!/^\d{4,8}$/.test(val)) { err(tr('PIN must be 4-8 digits.')); input.focus(); return; }
         await updateSettings({ pin: val });
         finish();
       };
-      set.addEventListener('click', setPin);
-      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') setPin(); });
+      card.querySelector('#pin-set').addEventListener('click', save);
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
       setTimeout(() => input.focus(), 50);
     }
-    if (bio) bio.addEventListener('click', async () => {
-      const good = await biometricUnlock();
-      if (good) finish();
-      else { err.textContent = i18n.tr('Biometric unlock failed.'); }
-    });
+
+    draw();
   });
 }
 
@@ -274,7 +379,7 @@ function startAutoLock(settings) {
     const s = await getSettings();
     if (!s.pin && !hasBiometric()) return;
     sessionStorage.removeItem('dp_unlocked');
-    await showPinLock(s.pin || '');
+    await showPinLock();
   }, 15000);
 }
 
@@ -296,7 +401,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   try {
     const s = await getSettings();
     if ((s.pin || hasBiometric()) && sessionStorage.getItem('dp_unlocked') !== '1') {
-      await showPinLock(s.pin);
+      await showPinLock();
     }
     startAutoLock(s);
   } catch (e) { console.error(e); }

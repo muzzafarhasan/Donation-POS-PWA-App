@@ -339,6 +339,8 @@ export async function updateSettings(patch) {
   }
   if (typeof next.orgName !== 'string') next.orgName = s.orgName;
   if (typeof next.orgAddress !== 'string') next.orgAddress = s.orgAddress;
+  if (typeof next.receiptLogo !== 'string') next.receiptLogo = s.receiptLogo;
+  if (typeof next.bioRecoveryHash !== 'string') next.bioRecoveryHash = s.bioRecoveryHash;
   if (next.lang !== 'ur' && next.lang !== 'en') next.lang = s.lang || 'en';
   next.schemaVersion = SCHEMA_VERSION;
   await settingsStore.setItem('settings', next);
@@ -467,6 +469,8 @@ export async function exportBackup() {
       campaignsEnabled: settings.campaignsEnabled,
       kioskMode: settings.kioskMode,
       lang: settings.lang,
+      receiptFooter: settings.receiptFooter,
+      receiptLogo: settings.receiptLogo,
     },
     campaigns: await getCampaigns(),
     pledges: await getPledges(),
@@ -510,6 +514,8 @@ export async function applyBackup(obj, mode = 'replace') {
       orgAddress: typeof obj.settings.orgAddress === 'string' ? obj.settings.orgAddress : s.orgAddress,
       orgRegNo: typeof obj.settings.orgRegNo === 'string' ? obj.settings.orgRegNo : s.orgRegNo,
       taxExemptionNo: typeof obj.settings.taxExemptionNo === 'string' ? obj.settings.taxExemptionNo : s.taxExemptionNo,
+      receiptFooter: typeof obj.settings.receiptFooter === 'string' ? obj.settings.receiptFooter : s.receiptFooter,
+      receiptLogo: typeof obj.settings.receiptLogo === 'string' ? obj.settings.receiptLogo : s.receiptLogo,
     });
   }
   if (Array.isArray(obj.campaigns)) {

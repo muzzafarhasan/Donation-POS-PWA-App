@@ -1,4 +1,4 @@
-const VERSION = '1.1.11';
+const VERSION = '1.1.14';
 const CACHE_NAME = 'donation-pos-' + VERSION;
 const SHELL_ASSETS = [
   './',
@@ -21,6 +21,7 @@ const SHELL_ASSETS = [
   './js/screens/verify.js',
   './js/i18n.js',
   './js/cloudBackup.js',
+  './js/lockRecovery.js',
   'https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css',
   'https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js',
   'https://cdn.jsdelivr.net/npm/localforage@1.10.0/dist/localforage.min.js',

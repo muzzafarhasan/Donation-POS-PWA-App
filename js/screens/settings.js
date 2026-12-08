@@ -2,9 +2,19 @@ import { getDonations, getSettings, exportBackup, validateBackup, applyBackup, c
 import { formatMoney } from '../format.js';
 import { isBackupStale } from '../data.js';
 import * as cloudBackup from '../cloudBackup.js';
+import * as lockRecovery from '../lockRecovery.js';
 import * as i18n from '../i18n.js';
 
 export const title = 'Settings';
+
+// Creates a recovery code and shows it once. Only its hash is stored in
+// settings, and the card is shown in its own overlay so a settings re-render
+// cannot wipe the code before it is written down.
+async function createBioRecovery() {
+  const code = lockRecovery.generateRecoveryCode();
+  await lockRecovery.setRecoveryCode(code);
+  showBioRecoveryCard(code);
+}
 
 export async function render(container) {
   const donations = await getDonations();
@@ -97,6 +107,24 @@ export async function render(container) {
             <textarea class="form-control" id="org-addr" rows="2">${escapeHtml(settings.orgAddress || '')}</textarea>
           </div>
           <button type="button" class="btn btn-outline-primary btn-sm" id="save-org">Save</button>
+        </div>
+      </div>
+
+      <!-- Logo -->
+      <div class="card mb-3">
+        <div class="card-body">
+          <h2 class="h6 mb-2">Logo (for all prints)</h2>
+          <div class="d-flex align-items-center gap-3 mb-2">
+            <div class="logo-preview" id="logo-preview">
+              ${settings.receiptLogo ? `<img src="${escapeAttr(settings.receiptLogo)}" alt="Logo">` : '<span class="small text-muted">No logo</span>'}
+            </div>
+            <div class="d-flex flex-column gap-2">
+              <label class="btn btn-outline-primary btn-sm mb-0" for="logo-file">Upload logo</label>
+              <input type="file" id="logo-file" accept="image/*" hidden>
+              <button type="button" class="btn btn-outline-danger btn-sm" id="logo-remove" ${settings.receiptLogo ? '' : 'disabled'}>Remove logo</button>
+            </div>
+          </div>
+          <div class="small text-muted">Used on receipts, thermal receipts, donor certificates/statements and reports. Images are scaled to 600px wide.</div>
         </div>
       </div>
 
@@ -200,6 +228,15 @@ export async function render(container) {
           <button class="btn btn-outline-primary btn-sm" id="bio-register" type="button">Register credential</button>
           <button class="btn btn-outline-secondary btn-sm" id="bio-auth" type="button">Authenticate</button>
           <div id="bio-status" class="small mt-1"></div>
+          <div class="small mt-2 mb-1">
+            <span class="text-muted">${i18n.tr('Recovery code')}:</span>
+            <span class="badge ${settings.bioRecoveryHash ? 'bg-success' : 'bg-secondary'}" id="bio-recovery-badge">${settings.bioRecoveryHash ? i18n.tr('Set') : i18n.tr('Not set')}</span>
+          </div>
+          <div class="small text-muted mb-2">${i18n.tr('Only a hash of the recovery code is stored. It is required to set a new PIN at the lock screen when biometric unlock is unavailable; without one, a one-time biometric migration is used instead of an open PIN reset.')}</div>
+          ${settings.bioRecoveryHash
+            ? `<button class="btn btn-outline-primary btn-sm" id="bio-recovery-new" type="button">${i18n.tr('New recovery code')}</button>`
+            : `<button class="btn btn-outline-primary btn-sm" id="bio-recovery-create" type="button">${i18n.tr('Create recovery code')}</button>`}
+
         </div>
       </div>
 
@@ -456,6 +493,37 @@ export async function render(container) {
     alert(i18n.tr('Saved.'));
   });
 
+  // Logo upload (used on all prints)
+  const logoPreview = container.querySelector('#logo-preview');
+  const logoRemove = container.querySelector('#logo-remove');
+  const logoFile = container.querySelector('#logo-file');
+  const paintLogo = (dataUrl) => {
+    if (logoPreview) logoPreview.innerHTML = dataUrl
+      ? `<img src="${escapeAttr(dataUrl)}" alt="Logo">`
+      : `<span class="small text-muted">${escapeHtml(i18n.tr('No logo'))}</span>`;
+    if (logoRemove) logoRemove.disabled = !dataUrl;
+  };
+  if (logoFile) logoFile.addEventListener('change', async () => {
+    const file = logoFile.files && logoFile.files[0];
+    logoFile.value = '';
+    if (!file) return;
+    if (!/^image\//.test(file.type)) { alert(i18n.tr('Choose an image file.')); return; }
+    try {
+      const dataUrl = await resizeLogoFile(file, 600);
+      await updateSettings({ receiptLogo: dataUrl });
+      paintLogo(dataUrl);
+      alert(i18n.tr('Logo saved.'));
+    } catch (e) {
+      console.error(e);
+      alert(i18n.tr('Could not read that image.'));
+    }
+  });
+  if (logoRemove) logoRemove.addEventListener('click', async () => {
+    await updateSettings({ receiptLogo: '' });
+    paintLogo('');
+    alert(i18n.tr('Logo removed.'));
+  });
+
   // Export JSON
   container.querySelector('#export-btn').addEventListener('click', async () => {
     try {
@@ -690,6 +758,13 @@ export async function render(container) {
       } });
       localStorage.setItem('dp_bio_cred', JSON.stringify(cred.id));
       if (bs) bs.textContent = i18n.tr('Registered.');
+      // A recovery code is created with the credential, so a missing
+      // biometric prompt cannot be turned into an unverified PIN reset.
+      const fresh = await getSettings();
+      if (!fresh.bioRecoveryHash) {
+        try { await createBioRecovery(); }
+        catch (e) { if (bs) bs.textContent = i18n.tr('Could not create a recovery code.'); }
+      }
     } catch (e) { if (bs) bs.textContent = i18n.tr('Failed:') + ' ' + (e && e.message ? e.message : e); }
   });
   const auth = container.querySelector('#bio-auth');
@@ -699,6 +774,20 @@ export async function render(container) {
       await navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32), timeout: 60000 } });
       if (bs) bs.textContent = i18n.tr('Authenticated.');
     } catch (e) { if (bs) bs.textContent = i18n.tr('Failed:') + ' ' + (e && e.message ? e.message : e); }
+  });
+
+  // Biometric recovery code
+  const bioRecoveryNew = container.querySelector('#bio-recovery-new');
+  if (bioRecoveryNew) bioRecoveryNew.addEventListener('click', async () => {
+    const ok = await confirmModal(i18n.tr('Create a new recovery code? The previous code stops working at the lock screen.'));
+    if (!ok) return;
+    try { await createBioRecovery(); }
+    catch (e) { alert(i18n.tr('Could not create a recovery code.')); }
+  });
+  const bioRecoveryCreate = container.querySelector('#bio-recovery-create');
+  if (bioRecoveryCreate) bioRecoveryCreate.addEventListener('click', async () => {
+    try { await createBioRecovery(); }
+    catch (e) { alert(i18n.tr('Could not create a recovery code.')); }
   });
 
   // Pledges list + add
@@ -1039,6 +1128,29 @@ function setupInstall(container) {
   }, { once: true });
 }
 
+function showBioRecoveryCard(code) {
+  document.querySelectorAll('.bio-recovery-overlay').forEach((el) => el.remove());
+  const wrap = document.createElement('div');
+  wrap.className = 'bio-recovery-overlay';
+  wrap.style.cssText = 'position:fixed;inset:0;z-index:1055;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px;';
+  wrap.innerHTML = `
+    <div class="card shadow p-4" style="max-width:380px;width:100%;">
+      <h2 class="h6 mb-2">${i18n.tr('Recovery code')}</h2>
+      <p class="small text-muted mb-2">${i18n.tr('Store this recovery code somewhere safe. It is shown only once and only its hash is saved.')}</p>
+      <code class="d-block my-2" id="bio-recovery-code">${code}</code>
+      <div class="d-flex gap-2">
+        <button class="btn btn-outline-primary btn-sm flex-fill" id="bio-recovery-copy" type="button">${i18n.tr('Copy code')}</button>
+        <button class="btn btn-primary btn-sm flex-fill" id="bio-recovery-done" type="button">${i18n.tr('Done')}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(wrap);
+  wrap.querySelector('#bio-recovery-copy').addEventListener('click', async (e) => {
+    try { await navigator.clipboard.writeText(code); e.target.textContent = i18n.tr('Copied.'); }
+    catch (err) { e.target.textContent = i18n.tr('Select and copy the code.'); }
+  });
+  wrap.querySelector('#bio-recovery-done').addEventListener('click', () => wrap.remove());
+}
+
 function showDeviceRecoveryCode(container, code) {
   const box = container.querySelector('#device-recovery-box');
   const el = container.querySelector('#device-recovery-code');
@@ -1095,6 +1207,39 @@ function confirmModal(message) {
     el.querySelector('#c-cancel').addEventListener('click', () => { const a = document.activeElement; if (a && typeof a.blur === 'function') a.blur(); resolve(false); modal.hide(); });
     el.addEventListener('hidden.bs.modal', () => resolve(false), { once: true });
     modal.show();
+  });
+}
+
+function resizeLogoFile(file, maxWidth) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const natW = img.naturalWidth || maxWidth;
+        const natH = img.naturalHeight || maxWidth;
+        const scale = Math.min(1, maxWidth / natW);
+        const w = Math.max(1, Math.round(natW * scale));
+        const h = Math.max(1, Math.round(natH * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        // Flatten JPEGs onto white; PNG/WebP keep transparency.
+        if (!/^image\/(png|webp|gif|svg\+xml)$/.test(file.type)) {
+          ctx.fillStyle = '#fff';
+          ctx.fillRect(0, 0, w, h);
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/png'));
+      } catch (e) {
+        reject(e);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('image load failed')); };
+    img.src = url;
   });
 }
 

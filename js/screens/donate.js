@@ -73,7 +73,7 @@ export async function render(container) {
         </div>
         <div class="mb-3">
           <label class="form-label">Payment mode</label>
-          <div class="d-flex gap-3">
+          <div class="d-flex flex-wrap gap-3">
             <div class="form-check">
               <input class="form-check-input" type="radio" name="mode" id="mode-cash" value="cash" checked>
               <label class="form-check-label" for="mode-cash">Cash</label>
@@ -107,10 +107,10 @@ export async function render(container) {
   const renderAllocRows = () => {
     if (!allocRows) return;
     allocRows.innerHTML = campaigns.map((c) => `
-      <div class="d-flex align-items-center gap-2 mb-1">
+      <div class="alloc-row mb-1">
         <input type="checkbox" class="form-check-input alloc-check" data-id="${escapeAttr(c.id)}" id="alloc-${escapeAttr(c.id)}">
-        <label class="form-check-label small flex-grow-1" for="alloc-${escapeAttr(c.id)}">${escapeHtml(c.name)}</label>
-        <input type="text" inputmode="decimal" class="form-control form-control-sm alloc-amt" data-id="${escapeAttr(c.id)}" style="width:120px;" placeholder="0.00" disabled>
+        <label class="form-check-label small flex-grow-1 alloc-name" for="alloc-${escapeAttr(c.id)}">${escapeHtml(c.name)}</label>
+        <input type="text" inputmode="decimal" class="form-control form-control-sm alloc-amt" data-id="${escapeAttr(c.id)}" placeholder="0.00" disabled>
       </div>`).join('') || '<div class="text-muted small">No campaigns.</div>';
     allocRows.querySelectorAll('.alloc-check').forEach((cb) => {
       cb.addEventListener('change', () => {

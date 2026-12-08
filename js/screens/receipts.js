@@ -81,6 +81,7 @@ async function viewReceipt(d) {
           </div>
           <div class="modal-body" id="receipt-body">
             <div class="text-center mb-3">
+              ${settings.receiptLogo ? `<img src="${escapeAttr(settings.receiptLogo)}" alt="" style="max-width:140px;max-height:70px;object-fit:contain;margin-bottom:6px;">` : ''}
               <div class="fw-bold">${escapeHtml(settings.orgName || i18n.tr('Donation Receipt'))}</div>
               ${settings.orgAddress ? `<div class="small text-muted">${escapeHtml(settings.orgAddress)}</div>` : ''}
               <div class="small text-muted">${escapeHtml((d.createdAt || '').slice(0,10))}</div>
@@ -189,6 +190,51 @@ async function qrDataUrl(text, size) {
   return url;
 }
 
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('image load failed'));
+    img.src = src;
+  });
+}
+
+async function thermalLogoData(settings) {
+  if (!settings || !settings.receiptLogo) return null;
+  try {
+    const img = await loadImage(settings.receiptLogo);
+    const maxW = 384;
+    const natW = img.naturalWidth || maxW;
+    const natH = img.naturalHeight || maxW;
+    const scale = Math.min(1, maxW / natW);
+    const w = Math.max(1, Math.round(natW * scale));
+    const h = Math.max(1, Math.round(natH * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    const pixels = ctx.getImageData(0, 0, w, h).data;
+    const bytesPerRow = Math.ceil(w / 8);
+    const bytes = new Uint8Array(bytesPerRow * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        const a = pixels[i + 3] / 255;
+        // Composite over white, then threshold to 1-bit (set bit = black dot).
+        const lum = (0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2]) * a + 255 * (1 - a);
+        if (lum < 128) bytes[y * bytesPerRow + (x >> 3)] |= 0x80 >> (x & 7);
+      }
+    }
+    return { width: w, height: h, bytesPerRow, bytes };
+  } catch (e) {
+    console.error('thermal logo render failed', e);
+    return null;
+  }
+}
+
 function verifyUrlFor(d, code) {
   const payload = buildVerifyPayload(d);
   return location.origin + location.pathname + '#/verify?code=' + code + '&p=' + payload;
@@ -249,10 +295,12 @@ async function printReceipt(d, settings) {
       table{border-collapse:collapse;width:100%;}
       td,th{border:1px solid #ccc;padding:6px;text-align:left;}
       h1{text-align:center;margin-bottom:4px;}
+      .logo{display:block;margin:0 auto 8px;max-width:160px;max-height:80px;object-fit:contain;}
       .org{text-align:center;color:#555;font-size:12px;}
       @media print { body{padding:0;} }
     </style>
     </head><body>
+    ${settings.receiptLogo ? `<img class="logo" src="${escapeAttr(settings.receiptLogo)}" alt="">` : ''}
     <h1>${escapeHtml(settings.orgName || i18n.tr('Donation Receipt'))}</h1>
     ${settings.orgAddress ? `<div class="org">${escapeHtml(settings.orgAddress)}</div>` : ''}
     <p>Date: ${escapeHtml((d.createdAt||'').slice(0,10))}</p>
@@ -324,11 +372,20 @@ async function thermalPrint(d, settings) {
   lines.push('Receipt #: ' + d.id);
   lines.push('Verify code: ' + code);
   lines.push('Verify: ' + verifyUrl);
+  const logo = await thermalLogoData(settings);
   // Build ESC/POS bytes
   const enc = new TextEncoder();
   const parts = [];
   parts.push(new Uint8Array([0x1b, 0x40])); // init
   parts.push(new Uint8Array([0x1b, 0x61, 0x01])); // center
+  if (logo) {
+    // GS v 0 raster bit image (monochrome, centered)
+    const xL = logo.bytesPerRow & 0xff, xH = (logo.bytesPerRow >> 8) & 0xff;
+    const yL = logo.height & 0xff, yH = (logo.height >> 8) & 0xff;
+    parts.push(new Uint8Array([0x1d, 0x76, 0x30, 0x00, xL, xH, yL, yH]));
+    parts.push(logo.bytes);
+    parts.push(enc.encode('\n'));
+  }
   for (const l of lines) { parts.push(enc.encode(l + '\n')); }
   // ESC/POS QR code for verification link
   try {
