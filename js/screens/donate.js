@@ -25,12 +25,12 @@ export async function render(container) {
         </div>
         <div class="num-pad mb-3" id="num-pad">
           <div class="d-grid gap-2" style="grid-template-columns: repeat(4, 1fr);">
-            ${[1,2,3,4,5,6,7,8,9].map((n) => `<button type="button" class="btn btn-outline-primary num-key" data-key="${n}">${n}</button>`).join('')}
-            <button type="button" class="btn btn-outline-primary num-key" data-key="0">0</button>
-            <button type="button" class="btn btn-outline-primary num-key" data-key=".">.</button>
-            <button type="button" class="btn btn-outline-warning num-key" data-action="back">⌫</button>
+            ${[1,2,3,4,5,6,7,8,9].map((n) => `<button type="button" class="btn btn-outline-primary num-key" data-key="${n}" aria-label="Digit ${n}">${n}</button>`).join('')}
+            <button type="button" class="btn btn-outline-primary num-key" data-key="0" aria-label="Digit 0">0</button>
+            <button type="button" class="btn btn-outline-primary num-key" data-key="." aria-label="Decimal point">.</button>
+            <button type="button" class="btn btn-outline-warning num-key" data-action="back" aria-label="Backspace">⌫</button>
           </div>
-          <button type="button" class="btn btn-outline-danger num-key w-100 mt-2" data-action="clear">Clear</button>
+          <button type="button" class="btn btn-outline-danger num-key w-100 mt-2" data-action="clear" aria-label="Clear amount">Clear</button>
         </div>
         <div class="mb-3">
           <label for="dtype" class="form-label">Donation type</label>

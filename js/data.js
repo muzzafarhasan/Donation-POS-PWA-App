@@ -460,6 +460,7 @@ export async function exportBackup() {
     version: SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
     donations,
+    members: await getMembers(),
     settings: {
       theme: settings.theme,
       purposes: settings.purposes,
@@ -485,6 +486,7 @@ export async function exportBackup() {
 export function validateBackup(obj) {
   if (!obj || typeof obj !== 'object') return { ok: false, error: 'Not an object' };
   if (!Array.isArray(obj.donations)) return { ok: false, error: 'donations must be an array' };
+  if (obj.members != null && !Array.isArray(obj.members)) return { ok: false, error: 'members must be an array' };
   for (const d of obj.donations) {
     if (!d || typeof d !== 'object') return { ok: false, error: 'invalid donation record' };
     if (typeof d.id !== 'string' || !d.id) return { ok: false, error: 'donation missing id' };
@@ -525,6 +527,17 @@ export async function applyBackup(obj, mode = 'replace') {
   }
   if (Array.isArray(obj.pledges)) {
     await pledgesStore.setItem('list', mode === 'merge' ? mergeById(await getPledges(), obj.pledges) : obj.pledges.slice());
+  }
+  if (Array.isArray(obj.members)) {
+    if (mode === 'merge') {
+      const merged = mergeById(await getMembers(), obj.members);
+      // ensure Walk-in default exists
+      if (!merged.some((m) => m.id === WALKIN_MEMBER_ID)) merged.unshift({ id: WALKIN_MEMBER_ID, name: 'Walk-in', contactNo: '', idCardNo: '', createdAt: new Date().toISOString() });
+      await membersStore.setItem('list', merged);
+    } else {
+      await membersStore.setItem('list', obj.members.slice());
+      await getMembers(); // ensure Walk-in
+    }
   }
   await updateSettings({ lastBackupAt: new Date().toISOString() });
   await audit('backup.applied', { mode, donations: obj.donations.length });
@@ -627,11 +640,47 @@ export async function deleteMember(id) {
   const list = await getMembers();
   const filtered = list.filter((m) => m.id !== id);
   if (filtered.length === list.length) return false;
+  // reassign any donations belonging to the deleted member to Walk-in
+  const donations = await getDonations();
+  let changed = 0;
+  for (const d of donations) {
+    if (d.memberId === id) { d.memberId = WALKIN_MEMBER_ID; d.donorName = 'Walk-in'; changed++; }
+  }
+  if (changed) {
+    await donationsStore.setItem('list', await recomputeDonationChain(donations));
+    await audit('member.deleted.reassigned', { id, count: changed });
+  }
   await membersStore.setItem('list', filtered);
   return true;
 }
 
 export const WALKIN_MEMBER = WALKIN_MEMBER_ID;
+
+export async function mergeMembers(keepId, mergeId) {
+  if (!keepId || !mergeId || keepId === mergeId) return 0;
+  if (mergeId === WALKIN_MEMBER_ID) return 0;
+  const members = await getMembers();
+  const keep = members.find((m) => m.id === keepId);
+  const merge = members.find((m) => m.id === mergeId);
+  if (!keep || !merge) return 0;
+  const donations = await getDonations();
+  let changed = 0;
+  for (const d of donations) {
+    if (d.memberId === mergeId) {
+      d.memberId = keepId;
+      d.donorName = keep.name || d.donorName;
+      changed++;
+    }
+  }
+  if (changed) {
+    await donationsStore.setItem('list', await recomputeDonationChain(donations));
+  }
+  // remove merged member
+  await membersStore.setItem('list', members.filter((m) => m.id !== mergeId));
+  await audit('member.merged', { keep: keepId, merged: mergeId, count: changed });
+  notify();
+  return changed;
+}
 
 export function getMembersMap(members) {
   const map = new Map();
@@ -664,8 +713,8 @@ export function aggregateDonors(donations, query = '') {
   for (const d of donations) {
     const name = (d.donorName || '').trim();
     if (q && !name.toLowerCase().includes(q) && !(d.purpose || '').toLowerCase().includes(q) && !(d.campaignId || '').toLowerCase().includes(q)) continue;
-    const key = name.toLowerCase() || '__anon__';
-    if (!map.has(key)) map.set(key, { name: name || 'Anonymous', key, total: 0, count: 0, donations: [] });
+    const key = (d.memberId ? 'm:' + d.memberId : (name.toLowerCase() || '__anon__'));
+    if (!map.has(key)) map.set(key, { name: name || 'Anonymous', key, memberId: d.memberId || '', total: 0, count: 0, donations: [] });
     const agg = map.get(key);
     agg.total += d.amount;
     agg.count += 1;

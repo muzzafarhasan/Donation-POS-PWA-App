@@ -83,6 +83,13 @@ export async function render(container) {
     const k = d.mode || 'unknown';
     byMode[k] = (byMode[k] || 0) + d.amount;
   }
+  // by member type (Walk-in vs registered)
+  const byMemberType = {};
+  for (const d of filtered) {
+    const m = resolveDonationMember(memberMap, d);
+    const k = (m && m.id === 'walkin') ? 'Walk-in' : 'Registered';
+    byMemberType[k] = (byMemberType[k] || 0) + d.amount;
+  }
   // by campaign
   const byCamp = {};
   for (const d of filtered) {
@@ -156,6 +163,7 @@ export async function render(container) {
       ${renderTable('By month', byMonth)}
       ${renderTable('By purpose', byPurpose)}
       ${renderTable('By payment mode', byMode)}
+      ${renderTable('By member type', byMemberType)}
       ${renderTable('By campaign', byCamp)}
     </div>`;
   container.querySelector('#from').addEventListener('change', (e) => { from = e.target.value; rerender(container); });

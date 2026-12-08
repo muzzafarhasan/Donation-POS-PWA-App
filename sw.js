@@ -1,4 +1,4 @@
-const VERSION = '1.1.20';
+const VERSION = '1.1.21';
 const CACHE_NAME = 'donation-pos-' + VERSION;
 const SHELL_ASSETS = [
   './',
@@ -53,6 +53,21 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   event.respondWith((async () => {
+    // Network-first for navigations so updated screens are not masked by stale cache.
+    if (event.request.mode === 'navigate') {
+      try {
+        const res = await fetch(event.request);
+        if (res && res.status === 200) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(event.request, copy)).catch(() => {});
+        }
+        return res;
+      } catch (e) {
+        const cached = await caches.match(event.request);
+        if (cached) return cached;
+        return new Response('Offline', { status: 503, statusText: 'Service Unavailable', headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+      }
+    }
     const cached = await caches.match(event.request);
     if (cached) return cached;
     try {

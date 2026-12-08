@@ -1,4 +1,4 @@
-import { getDonations, donorSimilarity, mergeDonors, donorTier, getSettings, getMembers, getMembersMap, resolveDonationMember } from '../data.js';
+import { getDonations, donorSimilarity, mergeDonors, mergeMembers, donorTier, getSettings, getMembers, getMembersMap, resolveDonationMember } from '../data.js';
 import { formatMoney } from '../format.js';
 import { aggregateDonors } from '../data.js';
 import * as i18n from '../i18n.js';
@@ -31,26 +31,25 @@ export async function render(container) {
       </ul>
       <div class="mt-3" id="dedup"></div>
     </div>`;
-  // dedup suggestions
-  const names = Array.from(new Set(donations.map((d) => (d.donorName || '').trim()).filter(Boolean)));
+  // dedup suggestions among registered members with similar names
+  const memberList = members.filter((m) => m.id !== 'walkin');
   const pairs = [];
-  for (let i = 0; i < names.length; i++) for (let j = i + 1; j < names.length; j++) {
-    if (donorSimilarity(names[i], names[j]) >= 0.5) pairs.push([names[i], names[j]]);
+  for (let i = 0; i < memberList.length; i++) for (let j = i + 1; j < memberList.length; j++) {
+    if (donorSimilarity(memberList[i].name, memberList[j].name) >= 0.5) pairs.push([memberList[i], memberList[j]]);
   }
   const dedupEl = container.querySelector('#dedup');
   if (dedupEl && pairs.length) {
-    dedupEl.innerHTML = '<h2 class="h6 text-muted mb-2">Possible duplicate donors</h2>' + pairs.map((p) => `
+    dedupEl.innerHTML = '<h2 class="h6 text-muted mb-2">Possible duplicate members</h2>' + pairs.map((p) => `
       <div class="card mb-2"><div class="card-body d-flex justify-content-between align-items-center">
-        <span>${escapeHtml(p[0])} ↔ ${escapeHtml(p[1])}</span>
-        <button class="btn btn-sm btn-outline-primary merge-btn" data-a="${escapeAttr(p[0])}" data-b="${escapeAttr(p[1])}">Merge</button>
+        <span>${escapeHtml(p[0].name)} ↔ ${escapeHtml(p[1].name)}</span>
+        <button class="btn btn-sm btn-outline-primary merge-member-btn" data-a="${escapeAttr(p[0].id)}" data-b="${escapeAttr(p[1].id)}">Merge</button>
       </div></div>`).join('');
-    dedupEl.querySelectorAll('.merge-btn').forEach((btn) => {
+    dedupEl.querySelectorAll('.merge-member-btn').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const a = btn.dataset.a, b = btn.dataset.b;
-        const keep = prompt(i18n.tr('Keep which name?'), a);
-        if (!keep) return;
+        const keep = confirm('Keep first member and merge the second into it?') ? a : b;
         const other = keep === a ? b : a;
-        const n = await mergeDonors(keep, other);
+        const n = await mergeMembers(keep, other);
         alert(i18n.tr('Merged') + ' ' + n + ' ' + i18n.tr('records.'));
         render(container);
       });

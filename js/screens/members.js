@@ -35,7 +35,10 @@ export async function render(container) {
               <div class="fw-semibold">${escapeHtml(m.name)}${m.id === 'walkin' ? ' <span class="badge bg-secondary">default</span>' : ''}</div>
               <div class="small text-muted">${escapeHtml(m.contactNo || '—')} · ${escapeHtml(m.idCardNo || '—')}</div>
             </div>
-            ${m.id === 'walkin' ? '' : `<button class="btn btn-sm btn-outline-danger m-del" data-id="${escapeAttr(m.id)}">Delete</button>`}
+            ${m.id === 'walkin' ? '' : `<div class="btn-group btn-group-sm">
+              <button class="btn btn-outline-secondary m-edit" data-id="${escapeAttr(m.id)}">Edit</button>
+              <button class="btn btn-outline-danger m-del" data-id="${escapeAttr(m.id)}">Delete</button>
+            </div>`}
           </li>`).join('')}
       </ul>
     </div>`;
@@ -56,9 +59,28 @@ export async function render(container) {
   });
   container.querySelectorAll('.m-del').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      if (!confirm('Delete this member?')) return;
+      if (!confirm('Delete this member? Donations will be reassigned to Walk-in.')) return;
       await deleteMember(btn.dataset.id);
       render(container);
+    });
+  });
+  container.querySelectorAll('.m-edit').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.id;
+      const m = (await getMembers()).find((x) => x.id === id);
+      if (!m) return;
+      const name = prompt('Name', m.name) ;
+      if (name === null) return;
+      const contact = prompt('Contact no', m.contactNo);
+      if (contact === null) return;
+      const idcard = prompt('ID card number', m.idCardNo);
+      if (idcard === null) return;
+      try {
+        await saveMember({ id, name, contactNo: contact.trim(), idCardNo: idcard.trim(), createdAt: m.createdAt });
+        render(container);
+      } catch (e) {
+        alert(e && e.message ? e.message : 'Could not update member.');
+      }
     });
   });
   const search = container.querySelector('#m-search');
