@@ -1,4 +1,5 @@
 import { getSettings, saveDonation, newId, getCampaigns, detectAnomalies, getDonations, getBranches, adjustInventory, normalizeAllocations, getMembers } from '../data.js';
+import * as sync from '../sync.js';
 import { formatMoney, paiseFromBuffer, paiseToBuffer, isValidAmount } from '../format.js';
 import * as i18n from '../i18n.js';
 
@@ -288,6 +289,7 @@ export async function render(container) {
     let saved = null;
     try {
       saved = await saveDonation(donation);
+      if (saved && !sync.isOnline()) sync.markPending(saved.id);
     } catch (err) {
       console.error(err);
       submitting = false;

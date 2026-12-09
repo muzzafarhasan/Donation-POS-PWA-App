@@ -1,6 +1,7 @@
 import { onDataChange } from './data.js';
 import * as i18n from './i18n.js';
 import { getSettings, updateSettings, getRoles, authenticatePin, setCurrentUser, clearCurrentUser, can } from './data.js';
+import * as sync from './sync.js';
 import * as lockRecovery from './lockRecovery.js';
 import * as format from './format.js';
 
@@ -338,6 +339,7 @@ window.App = {
   queryParams,
   data: null,
   format,
+  sync,
 };
 
 // wire data accessors lazily
@@ -433,6 +435,22 @@ window.addEventListener('DOMContentLoaded', async () => {
     window.addEventListener('resize', updateScrollFades);
     updateScrollFades();
   }
+  // offline / sync status indicator
+  const syncEl = document.getElementById('sync-status');
+  const updateSyncStatus = () => {
+    if (!syncEl) return;
+    const n = sync.pendingCount();
+    if (!sync.isOnline()) { syncEl.textContent = 'Offline' + (n ? ' (' + n + ' pending)' : ''); syncEl.className = 'small text-warning ms-2'; }
+    else if (n) { syncEl.textContent = n + ' pending sync'; syncEl.className = 'small text-info ms-2'; }
+    else { syncEl.textContent = ''; syncEl.className = 'small text-muted ms-2'; }
+  };
+  sync.onStatusChange(updateSyncStatus);
+  sync.onPendingChange(updateSyncStatus);
+  if (syncEl) syncEl.style.cursor = 'pointer';
+  if (syncEl) syncEl.addEventListener('click', () => { sync.flush().then(updateSyncStatus).catch(() => {}); });
+  updateSyncStatus();
+  // auto-flush pending when online
+  if (sync.isOnline()) sync.flush().then(updateSyncStatus).catch(() => {});
   // register service worker
   if ('serviceWorker' in navigator) {
     try {
