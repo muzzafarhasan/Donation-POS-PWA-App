@@ -1,4 +1,4 @@
-import { getDonations, deleteDonation, getSettings, saveDonation, refundDonation, getMembers, getMembersMap, resolveDonationMember } from '../data.js';
+import { getDonations, deleteDonation, getSettings, saveDonation, refundDonation, getMembers, getMembersMap, resolveDonationMember, formatReceiptNo, can } from '../data.js';
 import { formatMoney } from '../format.js';
 import * as i18n from '../i18n.js';
 
@@ -109,7 +109,7 @@ async function viewReceipt(d) {
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">${i18n.tr('Close')}</button>
-            <button type="button" class="btn btn-outline-warning" id="refund-receipt">${i18n.tr('Refund')}</button>
+            ${can('donation.refund') ? `<button type="button" class="btn btn-outline-warning" id="refund-receipt">${i18n.tr('Refund')}</button>` : ''}
             <button type="button" class="btn btn-outline-secondary" id="thermal-receipt">${i18n.tr('Thermal')}</button>
             <button type="button" class="btn btn-outline-success" id="sms-receipt">${i18n.tr('SMS')}</button>
             <button type="button" class="btn btn-outline-success" id="wa-receipt">${i18n.tr('WhatsApp')}</button>

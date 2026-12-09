@@ -1,11 +1,16 @@
-import { getDonations, getSettings, exportBackup, validateBackup, applyBackup, clearAll, updateSettings, encryptBackup, decryptBackup, loadSampleData, getCampaigns, saveCampaign, deleteCampaign, getPledges, savePledge, deletePledge, collectPledge, skipPledge, togglePledge, getRoles, saveRole, deleteRole, verifyAudit, verifyDonations, importDonationsFromRows, parseCSV, reconcileSettlements, getShifts, startShift, endShift, getExpenses, saveExpense, deleteExpense, getInventory, adjustInventory, getBranches, saveBranches, getMembers, getMembersMap, resolveDonationMember } from '../data.js';
+import { getDonations, getSettings, exportBackup, validateBackup, applyBackup, clearAll, updateSettings, encryptBackup, decryptBackup, loadSampleData, getCampaigns, saveCampaign, deleteCampaign, getPledges, savePledge, deletePledge, collectPledge, skipPledge, togglePledge, getRoles, saveRole, deleteRole, verifyAudit, verifyDonations, importDonationsFromRows, parseCSV, reconcileSettlements, getShifts, startShift, endShift, getExpenses, saveExpense, deleteExpense, getInventory, adjustInventory, getBranches, saveBranches, getMembers, getMembersMap, resolveDonationMember, getCurrentUser, can, authenticatePin, setCurrentUser, getAuditLog } from '../data.js';
 import { formatMoney } from '../format.js';
 import { isBackupStale } from '../data.js';
 import * as cloudBackup from '../cloudBackup.js';
+import * as fileAccess from '../fileAccess.js';
 import * as lockRecovery from '../lockRecovery.js';
 import * as i18n from '../i18n.js';
 
 export const title = 'Settings';
+
+// Last message from the direct-file buttons. Kept outside render() so the
+// message survives the re-render that a backup export triggers.
+let lastFileStatus = '';
 
 // Creates a recovery code and shows it once. Only its hash is stored in
 // settings, and the card is shown in its own overlay so a settings re-render
@@ -16,7 +21,31 @@ async function createBioRecovery() {
   showBioRecoveryCard(code);
 }
 
+function renderAccessGate(container) {
+  const user = getCurrentUser();
+  container.innerHTML = `
+    <div class="container py-3">
+      <div class="card"><div class="card-body">
+        <h2 class="h6 mb-2">Admin access required</h2>
+        <p class="small text-muted mb-2">Signed in as ${escapeHtml(user ? user.name : 'staff')} (${escapeHtml(user ? user.role : 'member')}). Settings are restricted to administrators. Enter an admin PIN to continue.</p>
+        <input type="password" inputmode="numeric" class="form-control mb-2" id="admin-pin" autocomplete="off" placeholder="Admin PIN">
+        <button class="btn btn-primary" id="admin-unlock" type="button">Unlock settings</button>
+        <div class="text-danger small mt-2" id="admin-err"></div>
+      </div></div>
+    </div>`;
+  const input = container.querySelector('#admin-pin');
+  const go = async () => {
+    const nextUser = await authenticatePin(input.value.trim());
+    if (nextUser && nextUser.role === 'admin') { setCurrentUser(nextUser); await render(container); }
+    else { container.querySelector('#admin-err').textContent = i18n.tr('Incorrect admin PIN.'); input.value = ''; input.focus(); }
+  };
+  container.querySelector('#admin-unlock').addEventListener('click', go);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  setTimeout(() => input.focus(), 50);
+}
+
 export async function render(container) {
+  if (!can('settings.access')) { renderAccessGate(container); return; }
   const donations = await getDonations();
   const settings = await getSettings();
   const dates = donations.map((d) => (d.createdAt || '').slice(0, 10)).filter(Boolean).sort();
@@ -32,8 +61,13 @@ export async function render(container) {
       : i18n.tr('Device key is configured but locked on this device. Recover it with your one-time recovery code.'))
     : i18n.tr('Device key is off. Scheduled encrypted backups need the session passphrase after restart.');
 
+  const me = getCurrentUser() || { name: 'Owner', role: 'admin' };
   container.innerHTML = `
     <div class="container py-3">
+      <div class="card mb-3"><div class="card-body d-flex justify-content-between align-items-center gap-2">
+        <div><div class="small text-muted">Signed in as</div><div class="fw-semibold">${escapeHtml(me.name)} · ${escapeHtml(me.role)}</div></div>
+        <button class="btn btn-outline-secondary btn-sm" id="lock-app" type="button">Lock / switch user</button>
+      </div></div>
       <!-- Appearance card -->
       <div class="card mb-3">
         <div class="card-body">
@@ -146,6 +180,20 @@ export async function render(container) {
             <input type="password" class="form-control form-control-sm" id="backup-pass" placeholder="Passphrase (optional)" autocomplete="off">
             <input type="file" id="restore-file" accept="application/json,.json" hidden>
           </div>
+        </div>
+      </div>
+
+      <!-- Direct file backup (optional, Chromium browsers only) -->
+      <div class="card mb-3" id="fsa-card">
+        <div class="card-body">
+          <h2 class="h6 mb-2">Save and open backup file directly</h2>
+          <div class="small text-muted mb-2">Writes and reads the JSON backup in a file you pick. This needs Chrome, Edge or Samsung Internet. The app asks for the file each time.</div>
+          ${fileAccess.isSupported() ? `<div class="d-grid gap-2">
+            <button type="button" class="btn btn-outline-primary" id="fsa-save-btn">Save backup to file…</button>
+            <button type="button" class="btn btn-outline-secondary" id="fsa-open-btn">Open backup file (replace)…</button>
+            <button type="button" class="btn btn-outline-secondary" id="fsa-merge-btn">Merge backup file…</button>
+          </div>` : '<div class="alert alert-secondary py-2 small mb-0">This browser cannot write files directly. Use the Export and backup buttons above.</div>'}
+          <div class="small mt-2" id="fsa-status">${escapeHtml(lastFileStatus)}</div>
         </div>
       </div>
 
@@ -529,21 +577,31 @@ export async function render(container) {
     alert(i18n.tr('Logo removed.'));
   });
 
+  // Builds the backup text used by both the download and the direct-file save.
+  const buildBackupFile = async () => {
+    // Read the form first: exportBackup() updates settings and can re-render the screen.
+    const pass = container.querySelector('#backup-pass').value.trim();
+    const enc = container.querySelector('#encrypt-backup').checked;
+    let data = await exportBackup();
+    if (enc) {
+      if (!pass) throw new Error(i18n.tr('Enter a passphrase to encrypt.'));
+      data = await encryptBackup(data, pass);
+    }
+    return {
+      text: JSON.stringify(data, null, 2),
+      name: enc ? 'donation-pos-backup.enc.json' : 'donation-pos-backup.json',
+    };
+  };
+
   // Export JSON
   container.querySelector('#export-btn').addEventListener('click', async () => {
     try {
-      let data = await exportBackup();
-      const pass = container.querySelector('#backup-pass').value.trim();
-      const enc = container.querySelector('#encrypt-backup').checked;
-      if (enc) {
-        if (!pass) { alert(i18n.tr('Enter a passphrase to encrypt.')); return; }
-        data = await encryptBackup(data, pass);
-      }
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const { text, name } = await buildBackupFile();
+      const blob = new Blob([text], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = enc ? 'donation-pos-backup.enc.json' : 'donation-pos-backup.json';
+      a.download = name;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -856,6 +914,24 @@ export async function render(container) {
   // Kiosk toggle
   const ksw = container.querySelector('#kiosk-switch');
   if (ksw) ksw.addEventListener('change', async () => { await updateSettings({ kioskMode: ksw.checked }); if (ksw.checked) document.body.classList.add('kiosk'); else document.body.classList.remove('kiosk'); });
+
+  // Audit log viewer
+  const renderAuditLog = async () => {
+    const el = container.querySelector('#audit-log-list');
+    if (!el) return;
+    const list = await getAuditLog();
+    el.innerHTML = list.slice(-40).reverse().map((e) => {
+      const actor = e.actor ? `${escapeHtml(e.actor.name || '')} (${escapeHtml(e.actor.role || '')})` : '—';
+      const detail = e.detail && Object.keys(e.detail).length ? escapeHtml(JSON.stringify(e.detail)) : '';
+      return `<div class="border-top py-1"><span class="text-muted">${escapeHtml(new Date(e.at).toLocaleString())}</span> · <strong>${escapeHtml(e.action)}</strong> · ${actor}${detail ? ' · ' + detail : ''}</div>`;
+    }).join('') || '<div class="text-muted">No entries.</div>';
+  };
+  await renderAuditLog();
+
+  const lockBtn = container.querySelector('#lock-app');
+  if (lockBtn) lockBtn.addEventListener('click', async () => {
+    if (window.App && window.App.lock) await window.App.lock();
+  });
 
   // Audit verify
   const av = container.querySelector('#audit-verify');
