@@ -110,6 +110,7 @@ async function applyStoredTheme() {
   themeCache = s.theme;
   const effective = themeCache || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   document.documentElement.setAttribute('data-theme', effective);
+  document.documentElement.setAttribute('data-bs-theme', effective);
 }
 
 export async function toggleTheme() {
@@ -118,6 +119,7 @@ export async function toggleTheme() {
   const next = current === 'dark' ? 'light' : 'dark';
   await updateSettings({ theme: next });
   document.documentElement.setAttribute('data-theme', next);
+  document.documentElement.setAttribute('data-bs-theme', next);
 }
 
 function b64urlToBuf(s) {
