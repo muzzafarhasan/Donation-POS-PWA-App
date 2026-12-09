@@ -46,14 +46,16 @@ async function sha256Hex(str) {
 export async function audit(action, detail = {}) {
   const list = await getAuditLog();
   const prev = list.length ? list[list.length - 1].hash : 'GENESIS';
+  const actor = getCurrentUser();
   const entry = {
     id: newId(),
     at: new Date().toISOString(),
     action,
     detail,
+    actor: actor ? { name: actor.name, role: actor.role } : null,
     prev,
   };
-  entry.hash = await sha256Hex(JSON.stringify({ prev: entry.prev, at: entry.at, action: entry.action, detail: entry.detail }));
+  entry.hash = await sha256Hex(JSON.stringify({ prev: entry.prev, at: entry.at, action: entry.action, detail: entry.detail, actor: entry.actor }));
   list.push(entry);
   await auditStore.setItem('log', list);
   return entry;
@@ -63,7 +65,9 @@ export async function verifyAudit() {
   let prev = 'GENESIS';
   for (const e of list) {
     if (e.prev !== prev) return { ok: false, reason: 'chain broken at ' + e.id };
-    const h = await sha256Hex(JSON.stringify({ prev: e.prev, at: e.at, action: e.action, detail: e.detail }));
+    // Entries written before actor tracking have no actor property. JSON.stringify
+    // drops undefined keys, so their original hash still verifies.
+    const h = await sha256Hex(JSON.stringify({ prev: e.prev, at: e.at, action: e.action, detail: e.detail, actor: e.actor === undefined ? undefined : e.actor }));
     if (h !== e.hash) return { ok: false, reason: 'hash mismatch at ' + e.id };
     prev = e.hash;
   }
@@ -101,7 +105,34 @@ export async function getDonations() {
       chainHash: typeof d.chainHash === 'string' ? d.chainHash : '',
       updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : d.createdAt,
       rev: Number.isInteger(d.rev) ? d.rev : 0,
+      receiptNo: Number.isInteger(d.receiptNo) && d.receiptNo > 0 ? d.receiptNo : 0,
+      idempotencyKey: typeof d.idempotencyKey === 'string' ? d.idempotencyKey : '',
     });
+  }
+  // Backfill gap-free receipt numbers for donations saved before numbering
+  // existed, in stored order so the sequence stays stable.
+  if (out.some((d) => !d.receiptNo)) {
+    const rawList = await safeGet(donationsStore, 'list', []);
+    if (!Array.isArray(rawList)) return out;
+    let seq = Math.max(0, ...out.map((d) => d.receiptNo || 0), await getReceiptSeq());
+    let changed = false;
+    for (const r of rawList) {
+      if (!r || !Number.isInteger(r.receiptNo) || r.receiptNo <= 0) {
+        seq += 1;
+        r.receiptNo = seq;
+        changed = true;
+      }
+    }
+    if (changed) {
+      await donationsStore.setItem('list', rawList);
+      await setReceiptSeq(seq);
+      for (const d of out) {
+        if (!d.receiptNo) {
+          const r = rawList.find((x) => x && x.id === d.id);
+          if (r) d.receiptNo = r.receiptNo;
+        }
+      }
+    }
   }
   const tombstones = await getTombstones();
   if (tombstones.length) {
@@ -118,10 +149,24 @@ export async function getDonations() {
 
 export async function saveDonation(donation, opts = {}) {
   const list = await getDonations();
+  // Idempotency: a retried submit with the same client key returns the record
+  // that was already written instead of creating a duplicate.
+  if (donation && donation.idempotencyKey) {
+    const dup = list.find((d) => d.id !== donation.id && d.idempotencyKey === donation.idempotencyKey);
+    if (dup) return dup;
+  }
   const idx = list.findIndex((d) => d.id === donation.id);
   const isNew = idx < 0;
+  requirePermission(isNew ? 'donation.create' : 'donation.edit');
   const existing = idx >= 0 ? list[idx] : null;
   const next = { ...donation };
+  // Gap-free receipt numbering: assign the next value once and never reuse it.
+  if (isNew && (!Number.isInteger(next.receiptNo) || next.receiptNo <= 0)) {
+    let seq = Math.max(0, ...list.map((d) => d.receiptNo || 0), await getReceiptSeq());
+    seq += 1;
+    next.receiptNo = seq;
+    await setReceiptSeq(seq);
+  }
   if (!opts.remote) {
     next.updatedAt = new Date().toISOString();
     const tomb = (await getTombstones()).find((t) => t.id === next.id);
@@ -135,7 +180,7 @@ export async function saveDonation(donation, opts = {}) {
   await recomputeDonationChain(list);
   try { await donationsStore.setItem('list', list); } catch (e) { console.error(e); throw e; }
   await removeTombstone(next.id);
-  await audit(isNew ? 'donation.created' : 'donation.updated', { id: next.id, amount: next.amount, donor: next.donorName, mode: next.mode, rev: next.rev });
+  await audit(isNew ? 'donation.created' : 'donation.updated', { id: next.id, receiptNo: next.receiptNo || 0, amount: next.amount, donor: next.donorName, mode: next.mode, rev: next.rev });
   notify();
   return next;
 }
@@ -163,6 +208,7 @@ async function recomputeDonationChain(list) {
 }
 
 export async function deleteDonation(id) {
+  requirePermission('donation.delete');
   const list = await getDonations();
   const removed = list.find((d) => d.id === id);
   const next = list.filter((d) => d.id !== id);
@@ -242,14 +288,44 @@ export function mergeDonationSets(current, incoming, tombstones) {
   return resolveCrdtMerge(current, incoming, tombstones).donations;
 }
 
+// Two devices can issue the same receipt number while offline. Keep the number
+// on the earlier record and give each conflicting later record a fresh number
+// above the highest one in use, so numbers stay unique after a merge. Every
+// device orders records the same way (createdAt, then id), so all devices reach
+// the same result. Gaps left by deleted receipts are kept, because a receipt
+// number is never reused after a delete.
+async function renumberDuplicateReceipts(list) {
+  const ordered = [...list].sort((a, b) => {
+    const at = Date.parse(a.createdAt || 0) || 0;
+    const bt = Date.parse(b.createdAt || 0) || 0;
+    if (at !== bt) return at - bt;
+    if (String(a.id) === String(b.id)) return 0;
+    return String(a.id) < String(b.id) ? -1 : 1;
+  });
+  const used = new Set();
+  let max = Math.max(0, ...list.map((d) => d.receiptNo || 0), await getReceiptSeq());
+  let renumbered = 0;
+  for (const d of ordered) {
+    const n = Number.isInteger(d.receiptNo) && d.receiptNo > 0 ? d.receiptNo : 0;
+    if (n && !used.has(n)) { used.add(n); continue; }
+    max += 1;
+    d.receiptNo = max;
+    used.add(max);
+    renumbered += 1;
+  }
+  if (renumbered) await setReceiptSeq(max);
+  return renumbered;
+}
+
 export async function mergeRemoteDonations(incoming, tombstones) {
   const current = await getDonations();
   const localTombs = await getTombstones();
   const allTombs = mergeTombstones(localTombs, Array.isArray(tombstones) ? tombstones : []);
   const resolved = resolveCrdtMerge(current, incoming || [], allTombs);
+  const renumbered = await renumberDuplicateReceipts(resolved.donations);
   await donationsStore.setItem('list', await recomputeDonationChain(resolved.donations));
   await tombstonesStore.setItem('list', resolved.tombstones);
-  await audit('donations.merged', { incoming: (incoming || []).length, tombstones: resolved.tombstones.length });
+  await audit('donations.merged', { incoming: (incoming || []).length, tombstones: resolved.tombstones.length, renumbered });
   notify();
   return resolved.donations.length;
 }
@@ -265,6 +341,7 @@ function mergeTombstones(a, b) {
 }
 
 export async function clearAll() {
+  requirePermission('data.clear');
   await donationsStore.setItem('list', []);
   await tombstonesStore.setItem('list', []);
   await campaignsStore.setItem('list', []);
@@ -319,6 +396,7 @@ export async function getSettings() {
     lastCloudBackupAt: typeof base.lastCloudBackupAt === 'string' ? base.lastCloudBackupAt : null,
     schemaVersion: SCHEMA_VERSION,
     backupScheduleDays: Number.isInteger(base.backupScheduleDays) ? base.backupScheduleDays : 7,
+    receiptSeq: Number.isInteger(base.receiptSeq) ? base.receiptSeq : 0,
   };
   if (!raw || base.schemaVersion !== SCHEMA_VERSION || base.pin !== s.pin) {
     try { await settingsStore.setItem('settings', s); } catch (e) { console.error(e); }
@@ -369,12 +447,78 @@ export function newId() {
   return 'd_' + Date.now() + '_' + Math.random().toString(36).slice(2);
 }
 
+// ---------- Session, permissions and receipt numbering ----------
+const SESSION_USER_KEY = 'dp_user';
+const ROLE_PERMISSIONS = {
+  admin: ['donation.create', 'donation.edit', 'donation.delete', 'donation.refund', 'receipt.reprint', 'settings.access', 'roles.manage', 'data.clear', 'backup.manage', 'till.approve'],
+  manager: ['donation.create', 'donation.edit', 'donation.refund', 'receipt.reprint', 'till.approve'],
+  cashier: ['donation.create', 'receipt.reprint'],
+};
+
+export function getCurrentUser() {
+  try {
+    const raw = sessionStorage.getItem(SESSION_USER_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) { return null; }
+}
+
+export function setCurrentUser(user) {
+  try { sessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(user || {})); } catch (e) {}
+}
+
+export function clearCurrentUser() {
+  try { sessionStorage.removeItem(SESSION_USER_KEY); } catch (e) {}
+}
+
+export function can(action) {
+  const user = getCurrentUser();
+  const role = (user && user.role) || 'admin';
+  if (role === 'admin') return true;
+  return (ROLE_PERMISSIONS[role] || []).includes(action);
+}
+
+export function requirePermission(action) {
+  if (!can(action)) throw new Error('Permission denied: ' + action);
+}
+
+// A PIN can be the owner PIN or any per-user role PIN. The returned user is
+// stored in sessionStorage and attached to every audit entry.
+export async function authenticatePin(pin) {
+  const value = String(pin || '').trim();
+  if (!value) return null;
+  const s = await getSettings();
+  const hashed = await hashPin(value);
+  if (s.pin && s.pin === hashed) return { name: 'Owner', role: 'admin' };
+  const roles = await getRoles();
+  for (const r of roles) {
+    if (r && r.pin && r.pin === hashed) return { name: r.name || 'Staff', role: r.role || 'cashier' };
+  }
+  return null;
+}
+
+async function getReceiptSeq() {
+  const raw = await safeGet(settingsStore, 'settings', {});
+  return raw && Number.isInteger(raw.receiptSeq) ? raw.receiptSeq : 0;
+}
+async function setReceiptSeq(seq) {
+  const raw = await safeGet(settingsStore, 'settings', {});
+  const next = raw && typeof raw === 'object' ? raw : {};
+  next.receiptSeq = Number.isInteger(seq) ? seq : 0;
+  await settingsStore.setItem('settings', next);
+}
+
+export function formatReceiptNo(n) {
+  if (!Number.isInteger(n) || n <= 0) return '';
+  return 'R-' + String(n).padStart(6, '0');
+}
+
 // ---------- Roles ----------
 export async function getRoles() {
   const s = await getSettings();
   return Array.isArray(s.roles) ? s.roles : [];
 }
 export async function saveRole(role) {
+  requirePermission('roles.manage');
   const s = await getSettings();
   const roles = (s.roles || []).slice();
   const idx = roles.findIndex((r) => r.name === role.name);
@@ -384,6 +528,7 @@ export async function saveRole(role) {
   await audit('role.saved', { name: role.name, role: role.role });
 }
 export async function deleteRole(name) {
+  requirePermission('roles.manage');
   const s = await getSettings();
   await updateSettings({ roles: (s.roles || []).filter((r) => r.name !== name) });
   await audit('role.deleted', { name });
@@ -500,6 +645,7 @@ export function validateBackup(obj) {
 }
 
 export async function applyBackup(obj, mode = 'replace') {
+  requirePermission('backup.manage');
   const v = validateBackup(obj);
   if (!v.ok) throw new Error(v.error);
   if (mode === 'merge') {
@@ -944,6 +1090,7 @@ export async function adjustInventory(item, delta) {
 
 // ---------- Refunds / reversals ----------
 export async function refundDonation(originalId, reason) {
+  requirePermission('donation.refund');
   const donations = await getDonations();
   const orig = donations.find((d) => d.id === originalId);
   if (!orig) return null;

@@ -1,6 +1,6 @@
 import { onDataChange } from './data.js';
 import * as i18n from './i18n.js';
-import { getSettings, updateSettings, hashPin } from './data.js';
+import { getSettings, updateSettings, getRoles, authenticatePin, setCurrentUser, clearCurrentUser } from './data.js';
 import * as lockRecovery from './lockRecovery.js';
 import * as format from './format.js';
 
@@ -165,7 +165,12 @@ function showPinLock() {
     document.body.appendChild(overlay);
     const card = overlay.querySelector('#pin-card');
     const tr = (k) => i18n.tr(k);
-    const finish = () => { sessionStorage.setItem('dp_unlocked', '1'); overlay.remove(); resolve(); };
+    const finish = (user) => {
+      if (user) setCurrentUser(user);
+      sessionStorage.setItem('dp_unlocked', '1');
+      overlay.remove();
+      resolve();
+    };
     let step = 'pin';
     let issuedCode = '';
 
@@ -191,8 +196,10 @@ function showPinLock() {
 
     async function draw() {
       const s = await getSettings();
+      const roles = await getRoles();
+      const hasRolePin = roles.some((r) => r && r.pin);
       const bio = hasBiometric();
-      if (!s.pin) {
+      if (!s.pin && !hasRolePin) {
         if (step === 'pin' || step === 'recovery' || step === 'migrate') {
           step = s.bioRecoveryHash ? 'recovery' : (bio ? 'migrate' : 'blocked');
         }
@@ -211,15 +218,15 @@ function showPinLock() {
           ${s.bioRecoveryHash ? `<button class="btn btn-link btn-sm w-100 mt-1" id="pin-forgot">${tr('Forgot PIN? Use recovery code')}</button>` : ''}`;
         const input = card.querySelector('#lock-pin-input');
         const tryUnlock = async () => {
-          const h = await hashPin(input.value.trim());
-          if (h && h === s.pin) finish();
+          const user = await authenticatePin(input.value.trim());
+          if (user) finish(user);
           else { err(tr('Incorrect PIN')); input.value = ''; input.focus(); }
         };
         card.querySelector('#pin-ok').addEventListener('click', tryUnlock);
         input.addEventListener('keydown', (e) => { if (e.key === 'Enter') tryUnlock(); });
         const bioBtn = card.querySelector('#pin-bio');
         if (bioBtn) bioBtn.addEventListener('click', async () => {
-          if (await biometricUnlock()) finish();
+          if (await biometricUnlock()) finish({ name: 'Biometric', role: 'admin' });
           else err(tr('Biometric unlock failed.'));
         });
         const forgot = card.querySelector('#pin-forgot');
@@ -246,7 +253,7 @@ function showPinLock() {
         input.addEventListener('keydown', (e) => { if (e.key === 'Enter') verify(); });
         const bioBtn = card.querySelector('#rec-bio');
         if (bioBtn) bioBtn.addEventListener('click', async () => {
-          if (await biometricUnlock()) finish();
+          if (await biometricUnlock()) finish({ name: 'Biometric', role: 'admin' });
           else err(tr('Biometric unlock failed.'));
         });
         const back = card.querySelector('#rec-back');
@@ -294,7 +301,7 @@ function showPinLock() {
         const val = input.value.trim();
         if (!/^\d{4,8}$/.test(val)) { err(tr('PIN must be 4-8 digits.')); input.focus(); return; }
         await updateSettings({ pin: val });
-        finish();
+        finish({ name: 'Owner', role: 'admin' });
       };
       card.querySelector('#pin-set').addEventListener('click', save);
       input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
@@ -380,6 +387,7 @@ function startAutoLock(settings) {
     const s = await getSettings();
     if (!s.pin && !hasBiometric()) return;
     sessionStorage.removeItem('dp_unlocked');
+    clearCurrentUser();
     await showPinLock();
   }, 15000);
 }
@@ -388,6 +396,14 @@ export async function restartAutoLock() {
   const s = await getSettings();
   startAutoLock(s);
 }
+
+// Lock the app and clear the acting user, so the next person can sign in.
+async function appLock() {
+  sessionStorage.removeItem('dp_unlocked');
+  clearCurrentUser();
+  await showPinLock();
+}
+window.App.lock = appLock;
 
 window.addEventListener('DOMContentLoaded', async () => {
   await applyStoredTheme();

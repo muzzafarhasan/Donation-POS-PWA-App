@@ -99,6 +99,53 @@ test('a newer delete wins over an older incoming donation', async () => {
   assert.equal((await d.getTombstones()).length, 1);
 });
 
+test('merge renumbers a later duplicate receipt number', async () => {
+  await reset();
+  const first = await d.saveDonation(donation({ id: 'dev-a-1', createdAt: '2026-02-01T10:00:00.000Z' }));
+  const base = first.receiptNo;
+  assert.ok(base > 0);
+  const second = await d.saveDonation(donation({ id: 'dev-a-2', createdAt: '2026-02-01T11:00:00.000Z' }));
+  assert.equal(second.receiptNo, base + 1);
+
+  // The other device issued the same receipt number while offline for a later donation.
+  const remote = donation({
+    id: 'dev-b-1',
+    createdAt: '2026-02-01T12:00:00.000Z',
+    updatedAt: '2026-02-01T12:00:00.000Z',
+    receiptNo: base,
+    rev: 1,
+  });
+  await d.mergeRemoteDonations([remote], []);
+
+  const live = (await d.getDonations()).sort((a, b) => a.receiptNo - b.receiptNo);
+  assert.deepEqual(live.map((x) => x.receiptNo), [base, base + 1, base + 2]);
+  assert.equal(live[0].id, 'dev-a-1');
+  assert.equal(live.find((x) => x.id === 'dev-b-1').receiptNo, base + 2);
+
+  // The counter moved past the renumbered receipt, so the next save is unique.
+  const next = await d.saveDonation(donation({ id: 'dev-a-3', createdAt: '2026-02-01T13:00:00.000Z' }));
+  assert.equal(next.receiptNo, base + 3);
+});
+
+test('receipt renumbering after merge is stable on a repeat merge', async () => {
+  await reset();
+  const first = await d.saveDonation(donation({ id: 'dev-a-1', createdAt: '2026-02-01T10:00:00.000Z' }));
+  const remote = donation({
+    id: 'dev-b-1',
+    createdAt: '2026-02-01T12:00:00.000Z',
+    updatedAt: '2026-02-01T12:00:00.000Z',
+    receiptNo: first.receiptNo,
+    rev: 1,
+  });
+  await d.mergeRemoteDonations([remote], []);
+  const once = (await d.getDonations()).map((x) => x.receiptNo).sort((a, b) => a - b);
+  assert.deepEqual(once, [first.receiptNo, first.receiptNo + 1]);
+
+  await d.mergeRemoteDonations([remote], []);
+  const twice = (await d.getDonations()).map((x) => x.receiptNo).sort((a, b) => a - b);
+  assert.deepEqual(twice, once);
+});
+
 test('two live edits converge on the higher revision', async () => {
   await reset();
   const saved = await d.saveDonation(donation());

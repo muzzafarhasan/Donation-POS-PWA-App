@@ -5,8 +5,12 @@ import * as i18n from '../i18n.js';
 export const title = 'New donation';
 
 let buffer = '';
+let submitToken = '';
+let submitting = false;
 
 export async function render(container) {
+  submitToken = newId();
+  submitting = false;
   const settings = await getSettings();
   const purposes = settings.purposes || [];
   container.innerHTML = `
@@ -202,6 +206,7 @@ export async function render(container) {
   });
   container.querySelector('#donate-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (submitting) return;
     const paise = paiseFromBuffer(buffer);
     const errEl = container.querySelector('#amount-err');
     const input = container.querySelector('#amount');
@@ -255,8 +260,13 @@ export async function render(container) {
       const allocSum = allocations.reduce((s, a) => s + (a.amount || 0), 0);
       if (allocSum !== paise && !confirm(i18n.tr('Allocated total does not match donation amount. Save anyway?'))) return;
     }
+    if (submitting) return;
+    submitting = true;
+    const submitBtn = container.querySelector('#donate-form button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
     const donation = {
       id: newId(),
+      idempotencyKey: submitToken || newId(),
       amount: paise,
       donorName: donor,
       memberId: memberId,
@@ -275,10 +285,21 @@ export async function render(container) {
     const recentAll = await getDonations();
     const flags = detectAnomalies(donation, recentAll);
     if (flags.length && !confirm(i18n.tr('Anomaly detected:') + ' ' + flags.join('; ') + ' ' + i18n.tr('Save anyway?'))) return;
-    await saveDonation(donation);
-    if (donationType === 'inkind' && item) {
+    let saved = null;
+    try {
+      saved = await saveDonation(donation);
+    } catch (err) {
+      console.error(err);
+      submitting = false;
+      if (submitBtn) submitBtn.disabled = false;
+      alert(i18n.tr('Could not save donation:') + ' ' + (err && err.message ? err.message : err));
+      return;
+    }
+    if (saved && saved.id === donation.id && donationType === 'inkind' && item) {
       try { await adjustInventory(item, quantity || 1); } catch (e) { console.error(e); }
     }
+    submitting = false;
+    submitToken = newId();
     buffer = '';
     // confirmation
     window.App && window.App.navigate('#/');

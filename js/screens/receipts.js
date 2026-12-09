@@ -1,4 +1,4 @@
-import { getDonations, deleteDonation, getSettings, saveDonation, refundDonation, getMembers, getMembersMap, resolveDonationMember } from '../data.js';
+import { getDonations, deleteDonation, getSettings, saveDonation, refundDonation, getMembers, getMembersMap, resolveDonationMember, formatReceiptNo, can } from '../data.js';
 import { formatMoney } from '../format.js';
 import * as i18n from '../i18n.js';
 
@@ -45,13 +45,13 @@ export async function render(container) {
             <div class="d-flex justify-content-between align-items-start">
               <div>
                 <div class="fw-semibold">${escapeHtml(d.donorName || 'Anonymous')}</div>
-                <div class="small text-muted">${escapeHtml(d.purpose || '')} · ${escapeHtml(d.mode || '')} · ${(d.createdAt || '').slice(0,10)}</div>
+                <div class="small text-muted">${escapeHtml(formatReceiptNo(d.receiptNo) || d.id)} · ${escapeHtml(d.purpose || '')} · ${escapeHtml(d.mode || '')} · ${(d.createdAt || '').slice(0,10)}</div>
               </div>
               <div class="text-end">
                 <div class="fw-bold">${formatMoney(d.amount)}</div>
                 <div class="btn-group btn-group-sm mt-1">
                   <button class="btn btn-outline-primary view" data-id="${escapeAttr(d.id)}">View</button>
-                  <button class="btn btn-outline-danger del" data-id="${escapeAttr(d.id)}">Delete</button>
+                  ${can('donation.delete') ? `<button class="btn btn-outline-danger del" data-id="${escapeAttr(d.id)}">Delete</button>` : ''}
                 </div>
               </div>
             </div>
@@ -98,7 +98,7 @@ async function viewReceipt(d) {
               <tr><th>${i18n.tr('Mode')}</th><td>${escapeHtml(d.mode || '')}</td></tr>
               <tr><th>${i18n.tr('Type')}</th><td>${escapeHtml(d.donationType || 'cash')}${d.item ? ' · ' + escapeHtml(d.item) + ' x' + escapeHtml(String(d.quantity || 1)) : ''}</td></tr>
               <tr><th>${i18n.tr('Note')}</th><td>${escapeHtml(d.note || '')}</td></tr>
-              <tr><th>${i18n.tr('Receipt #')}</th><td>${escapeHtml(d.id)}</td></tr>
+              <tr><th>${i18n.tr('Receipt #')}</th><td>${escapeHtml(formatReceiptNo(d.receiptNo) || d.id)}</td></tr>
               <tr><th>${i18n.tr('Verify code')}</th><td><code>${escapeHtml(code)}</code> <button class="btn btn-sm btn-outline-secondary ms-1" id="copy-code">${i18n.tr('Copy')}</button> <a class="ms-1 small" href="#/verify?code=${escapeAttr(code)}">${i18n.tr('Verify')}</a></td></tr>
             </table>
             <div class="text-center mt-2">
@@ -109,7 +109,7 @@ async function viewReceipt(d) {
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">${i18n.tr('Close')}</button>
-            <button type="button" class="btn btn-outline-warning" id="refund-receipt">${i18n.tr('Refund')}</button>
+            ${can('donation.refund') ? `<button type="button" class="btn btn-outline-warning" id="refund-receipt">${i18n.tr('Refund')}</button>` : ''}
             <button type="button" class="btn btn-outline-secondary" id="thermal-receipt">${i18n.tr('Thermal')}</button>
             <button type="button" class="btn btn-outline-success" id="sms-receipt">${i18n.tr('SMS')}</button>
             <button type="button" class="btn btn-outline-success" id="wa-receipt">${i18n.tr('WhatsApp')}</button>
@@ -277,7 +277,7 @@ export async function shareReceipt(channel, d, settings) {
 export function receiptText(d, settings, code, url) {
   const lines = [];
   lines.push(settings.orgName || i18n.tr('Donation Receipt'));
-  lines.push(i18n.tr('Receipt #:') + ' ' + d.id);
+  lines.push(i18n.tr('Receipt #:') + ' ' + (formatReceiptNo(d.receiptNo) || d.id));
   lines.push(i18n.tr('Donor:') + ' ' + (d.donorName || 'Anonymous'));
   lines.push(i18n.tr('Amount:') + ' ' + formatMoney(d.amount));
   lines.push(i18n.tr('Purpose:') + ' ' + (d.purpose || ''));
@@ -315,7 +315,7 @@ async function printReceipt(d, settings) {
       <tr><th>Purpose</th><td>${escapeHtml(d.purpose||'')}</td></tr>
       <tr><th>Mode</th><td>${escapeHtml(d.mode||'')}</td></tr>
       <tr><th>Note</th><td>${escapeHtml(d.note||'')}</td></tr>
-      <tr><th>Receipt #</th><td>${escapeHtml(d.id)}</td></tr>
+      <tr><th>Receipt #</th><td>${escapeHtml(formatReceiptNo(d.receiptNo) || d.id)}</td></tr>
       <tr><th>Verify code</th><td><code>${escapeHtml(code)}</code></td></tr>
     </table>
     ${qrUrl ? `<div class="text-center" style="margin-top:12px;"><img src="${qrUrl}" alt="QR" width="160" height="160"><div class="org" style="margin-top:4px;">Scan to verify receipt</div></div>` : ''}
@@ -374,7 +374,7 @@ async function thermalPrint(d, settings) {
   lines.push('Amount: ' + formatMoney(d.amount));
   lines.push('Purpose: ' + (d.purpose || ''));
   lines.push('Mode: ' + (d.mode || ''));
-  lines.push('Receipt #: ' + d.id);
+  lines.push('Receipt #: ' + (formatReceiptNo(d.receiptNo) || d.id));
   lines.push('Verify code: ' + code);
   lines.push('Verify: ' + verifyUrl);
   const logo = await thermalLogoData(settings);
