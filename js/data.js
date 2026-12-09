@@ -149,10 +149,24 @@ export async function getDonations() {
 
 export async function saveDonation(donation, opts = {}) {
   const list = await getDonations();
+  // Idempotency: a retried submit with the same client key returns the record
+  // that was already written instead of creating a duplicate.
+  if (donation && donation.idempotencyKey) {
+    const dup = list.find((d) => d.id !== donation.id && d.idempotencyKey === donation.idempotencyKey);
+    if (dup) return dup;
+  }
   const idx = list.findIndex((d) => d.id === donation.id);
   const isNew = idx < 0;
+  requirePermission(isNew ? 'donation.create' : 'donation.edit');
   const existing = idx >= 0 ? list[idx] : null;
   const next = { ...donation };
+  // Gap-free receipt numbering: assign the next value once and never reuse it.
+  if (isNew && (!Number.isInteger(next.receiptNo) || next.receiptNo <= 0)) {
+    let seq = Math.max(0, ...list.map((d) => d.receiptNo || 0), await getReceiptSeq());
+    seq += 1;
+    next.receiptNo = seq;
+    await setReceiptSeq(seq);
+  }
   if (!opts.remote) {
     next.updatedAt = new Date().toISOString();
     const tomb = (await getTombstones()).find((t) => t.id === next.id);
