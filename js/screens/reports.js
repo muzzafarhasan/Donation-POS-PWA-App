@@ -1,4 +1,4 @@
-import { getDonations, getCampaigns, getSettings, getMembers, getMembersMap, resolveDonationMember } from '../data.js';
+import { getDonations, getCampaigns, getSettings, getMembers, getMembersMap, resolveDonationMember, can } from '../data.js';
 import { formatMoney } from '../format.js';
 
 export const title = 'Reports';
@@ -8,6 +8,10 @@ let to = '';
 let campFilter = '';
 
 export async function render(container) {
+  if (!can('reports.view')) {
+    container.innerHTML = '<div class="p-3"><div class="alert alert-warning">You do not have permission to view reports.</div></div>';
+    return;
+  }
   const raw = await getDonations();
   const members = await getMembers();
   const memberMap = getMembersMap(members);

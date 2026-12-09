@@ -1,6 +1,6 @@
 import { onDataChange } from './data.js';
 import * as i18n from './i18n.js';
-import { getSettings, updateSettings, getRoles, authenticatePin, setCurrentUser, clearCurrentUser } from './data.js';
+import { getSettings, updateSettings, getRoles, authenticatePin, setCurrentUser, clearCurrentUser, can } from './data.js';
 import * as lockRecovery from './lockRecovery.js';
 import * as format from './format.js';
 
@@ -79,6 +79,9 @@ async function renderCurrent() {
     if (active) {
       try { active.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); } catch (e) { active.scrollIntoView(); }
     }
+    // hide Reports nav link for users without reports.view permission
+    const reportsLink = nav.querySelector('a.app-nav__link[href="#/reports"]');
+    if (reportsLink) reportsLink.style.display = can('reports.view') ? '' : 'none';
   }
   updateScrollFades();
   if (!screen) return;

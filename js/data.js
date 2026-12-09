@@ -450,8 +450,8 @@ export function newId() {
 // ---------- Session, permissions and receipt numbering ----------
 const SESSION_USER_KEY = 'dp_user';
 const ROLE_PERMISSIONS = {
-  admin: ['donation.create', 'donation.edit', 'donation.delete', 'donation.refund', 'receipt.reprint', 'settings.access', 'roles.manage', 'data.clear', 'backup.manage', 'till.approve'],
-  manager: ['donation.create', 'donation.edit', 'donation.refund', 'receipt.reprint', 'till.approve'],
+  admin: ['donation.create', 'donation.edit', 'donation.delete', 'donation.refund', 'receipt.reprint', 'settings.access', 'roles.manage', 'data.clear', 'backup.manage', 'till.approve', 'reports.view'],
+  manager: ['donation.create', 'donation.edit', 'donation.refund', 'receipt.reprint', 'till.approve', 'reports.view'],
   cashier: ['donation.create', 'receipt.reprint'],
 };
 
