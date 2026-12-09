@@ -408,6 +408,7 @@ export async function render(container) {
           <h2 class="h6 mb-2">Audit log</h2>
           <div class="small text-muted mb-2" id="audit-status">Not checked.</div>
           <button class="btn btn-outline-primary btn-sm" id="audit-verify" type="button">Verify integrity</button>
+          <div id="audit-log-list" class="small mt-2"></div>
         </div>
       </div>
 
@@ -636,24 +637,29 @@ export async function render(container) {
   });
 
   const fileInput = container.querySelector('#restore-file');
+
+  // Applies backup text from any source (file input or direct file open).
+  const restoreFromText = async (text, mode) => {
+    let obj = JSON.parse(text);
+    const pass = container.querySelector('#backup-pass').value.trim();
+    if (obj && obj.encrypted) {
+      obj = await decryptBackup(obj, pass);
+    }
+    const v = validateBackup(obj);
+    if (!v.ok) { alert(i18n.tr('Invalid backup:') + ' ' + v.error); return; }
+    const ok = await confirmModal(mode === 'merge' ? 'Merge backup into current data?' : 'Restore backup? This replaces all current data.');
+    if (!ok) return;
+    await applyBackup(obj, mode);
+    alert(i18n.tr('Done.'));
+  };
+
   const handleRestore = async (mode) => {
     fileInput.click();
     fileInput.onchange = async (e) => {
       const file = e.target.files && e.target.files[0];
       if (!file) { fileInput.value = ''; return; }
       try {
-        let text = await file.text();
-        let obj = JSON.parse(text);
-        const pass = container.querySelector('#backup-pass').value.trim();
-        if (obj && obj.encrypted) {
-          obj = await decryptBackup(obj, pass);
-        }
-        const v = validateBackup(obj);
-        if (!v.ok) { alert(i18n.tr('Invalid backup:') + ' ' + v.error); return; }
-        const ok = await confirmModal(mode === 'merge' ? 'Merge backup into current data?' : 'Restore backup? This replaces all current data.');
-        if (!ok) return;
-        await applyBackup(obj, mode);
-        alert(i18n.tr('Done.'));
+        await restoreFromText(await file.text(), mode);
       } catch (err) {
         alert(i18n.tr('Failed:') + ' ' + (err && err.message ? err.message : err));
       } finally {
@@ -664,6 +670,41 @@ export async function render(container) {
   };
   container.querySelector('#restore-btn').addEventListener('click', () => handleRestore('replace'));
   container.querySelector('#merge-btn').addEventListener('click', () => handleRestore('merge'));
+
+  // Direct file backup (optional feature, Chromium browsers only).
+  // Keep the message across a re-render (an export updates settings and re-renders).
+  const setFsaStatus = (t) => {
+    lastFileStatus = t;
+    const el = container.querySelector('#fsa-status');
+    if (el) el.textContent = t;
+  };
+  const fsaError = (err) => {
+    if (err && err.name === 'AbortError') { setFsaStatus(i18n.tr('Cancelled.')); return; }
+    setFsaStatus(i18n.tr('Failed:') + ' ' + (err && err.message ? err.message : err));
+  };
+  const fsaSaveBtn = container.querySelector('#fsa-save-btn');
+  if (fsaSaveBtn) fsaSaveBtn.addEventListener('click', async () => {
+    try {
+      setFsaStatus(i18n.tr('Writing file…'));
+      const { text, name } = await buildBackupFile();
+      const saved = await fileAccess.saveTextToFile(text, name);
+      setFsaStatus(i18n.tr('Saved to') + ' ' + saved);
+    } catch (err) { fsaError(err); }
+  });
+  const bindFsaOpen = (id, mode) => {
+    const btn = container.querySelector(id);
+    if (!btn) return;
+    btn.addEventListener('click', async () => {
+      try {
+        setFsaStatus(i18n.tr('Reading file…'));
+        const picked = await fileAccess.pickTextFile();
+        await restoreFromText(picked.text, mode);
+        setFsaStatus(i18n.tr('Opened') + ' ' + picked.name);
+      } catch (err) { fsaError(err); }
+    });
+  };
+  bindFsaOpen('#fsa-open-btn', 'replace');
+  bindFsaOpen('#fsa-merge-btn', 'merge');
 
   // PIN
   container.querySelector('#save-pin').addEventListener('click', async () => {
