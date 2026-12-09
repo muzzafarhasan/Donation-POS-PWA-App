@@ -105,7 +105,34 @@ export async function getDonations() {
       chainHash: typeof d.chainHash === 'string' ? d.chainHash : '',
       updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : d.createdAt,
       rev: Number.isInteger(d.rev) ? d.rev : 0,
+      receiptNo: Number.isInteger(d.receiptNo) && d.receiptNo > 0 ? d.receiptNo : 0,
+      idempotencyKey: typeof d.idempotencyKey === 'string' ? d.idempotencyKey : '',
     });
+  }
+  // Backfill gap-free receipt numbers for donations saved before numbering
+  // existed, in stored order so the sequence stays stable.
+  if (out.some((d) => !d.receiptNo)) {
+    const rawList = await safeGet(donationsStore, 'list', []);
+    if (!Array.isArray(rawList)) return out;
+    let seq = Math.max(0, ...out.map((d) => d.receiptNo || 0), await getReceiptSeq());
+    let changed = false;
+    for (const r of rawList) {
+      if (!r || !Number.isInteger(r.receiptNo) || r.receiptNo <= 0) {
+        seq += 1;
+        r.receiptNo = seq;
+        changed = true;
+      }
+    }
+    if (changed) {
+      await donationsStore.setItem('list', rawList);
+      await setReceiptSeq(seq);
+      for (const d of out) {
+        if (!d.receiptNo) {
+          const r = rawList.find((x) => x && x.id === d.id);
+          if (r) d.receiptNo = r.receiptNo;
+        }
+      }
+    }
   }
   const tombstones = await getTombstones();
   if (tombstones.length) {
