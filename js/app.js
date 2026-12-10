@@ -329,6 +329,64 @@ function showUpdateBanner() {
   document.getElementById('reload-app').addEventListener('click', () => location.reload());
 }
 
+// Pending-sync prompt. On reconnect we ask the user to back up or merge
+// instead of uploading a full backup automatically.
+let syncPromptEl = null;
+let syncStatusRefresh = () => {};
+
+function hideSyncPrompt() {
+  if (syncPromptEl && syncPromptEl.parentNode) syncPromptEl.parentNode.removeChild(syncPromptEl);
+  syncPromptEl = null;
+}
+
+function syncReason(r) {
+  const reason = r && r.reason;
+  if (reason === 'offline') return i18n.tr('You are offline.');
+  if (reason === 'not-connected') return i18n.tr('Connect to Google Drive in Settings first.');
+  if (reason === 'upload-failed') return i18n.tr('Upload failed:') + ' ' + (r.error || '');
+  if (reason === 'merge-failed') return i18n.tr('Merge stopped. Nothing was uploaded.') + ' ' + (r.error || '');
+  return i18n.tr('Could not sync.');
+}
+
+function showSyncPrompt(count) {
+  if (syncPromptEl && syncPromptEl.parentNode) {
+    const t = syncPromptEl.querySelector('[data-sync-count]');
+    if (t) t.textContent = count + ' donation' + (count === 1 ? '' : 's') + ' saved offline.';
+    return;
+  }
+  const b = document.createElement('div');
+  b.id = 'sync-prompt';
+  b.className = 'position-fixed top-0 start-50 translate-middle-x mt-2 p-2';
+  b.style.zIndex = '1085';
+  b.innerHTML = `<div class="alert alert-info shadow-sm py-2 px-3 mb-0">
+    <div class="small" data-sync-count>${count} donation${count === 1 ? '' : 's'} saved offline.</div>
+    <div class="d-flex gap-2 mt-2">
+      <button class="btn btn-sm btn-primary" id="sync-backup" type="button">${i18n.tr('Back up now')}</button>
+      ${can('backup.manage') ? `<button class="btn btn-sm btn-outline-primary" id="sync-merge" type="button">${i18n.tr('Merge')}</button>` : ''}
+      <button class="btn btn-sm btn-outline-secondary" id="sync-later" type="button">${i18n.tr('Later')}</button>
+    </div>
+  </div>`;
+  document.body.appendChild(b);
+  syncPromptEl = b;
+  b.querySelector('#sync-later').addEventListener('click', hideSyncPrompt);
+  const bu = b.querySelector('#sync-backup');
+  if (bu) bu.addEventListener('click', async () => {
+    bu.disabled = true;
+    const r = await sync.backupPending();
+    bu.disabled = false;
+    if (r && r.ok) hideSyncPrompt(); else alert(syncReason(r));
+    syncStatusRefresh();
+  });
+  const mg = b.querySelector('#sync-merge');
+  if (mg) mg.addEventListener('click', async () => {
+    mg.disabled = true;
+    const r = await sync.mergePending();
+    mg.disabled = false;
+    if (r && r.ok) hideSyncPrompt(); else alert(syncReason(r));
+    syncStatusRefresh();
+  });
+}
+
 window.App = {
   VERSION,
   navigate,
@@ -440,17 +498,20 @@ window.addEventListener('DOMContentLoaded', async () => {
   const updateSyncStatus = () => {
     if (!syncEl) return;
     const n = sync.pendingCount();
-    if (!sync.isOnline()) { syncEl.textContent = 'Offline' + (n ? ' (' + n + ' pending)' : ''); syncEl.className = 'small text-warning ms-2'; }
-    else if (n) { syncEl.textContent = n + ' pending sync'; syncEl.className = 'small text-info ms-2'; }
-    else { syncEl.textContent = ''; syncEl.className = 'small text-muted ms-2'; }
+    if (!sync.isOnline()) { syncEl.textContent = 'Offline' + (n ? ' (' + n + ' pending)' : ''); syncEl.className = 'small text-warning ms-2'; hideSyncPrompt(); }
+    else if (n) { syncEl.textContent = n + ' pending sync'; syncEl.className = 'small text-info ms-2'; showSyncPrompt(n); }
+    else { syncEl.textContent = ''; syncEl.className = 'small text-muted ms-2'; hideSyncPrompt(); }
   };
+  syncStatusRefresh = updateSyncStatus;
   sync.onStatusChange(updateSyncStatus);
   sync.onPendingChange(updateSyncStatus);
   if (syncEl) syncEl.style.cursor = 'pointer';
-  if (syncEl) syncEl.addEventListener('click', () => { sync.flush().then(updateSyncStatus).catch(() => {}); });
+  if (syncEl) syncEl.addEventListener('click', () => {
+    const n = sync.pendingCount();
+    if (sync.isOnline() && n) showSyncPrompt(n);
+    else sync.flush().then(updateSyncStatus).catch(() => {});
+  });
   updateSyncStatus();
-  // auto-flush pending when online
-  if (sync.isOnline()) sync.flush().then(updateSyncStatus).catch(() => {});
   // register service worker
   if ('serviceWorker' in navigator) {
     try {
