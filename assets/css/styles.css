@@ -218,7 +218,7 @@ body { padding-bottom: env(safe-area-inset-bottom); }
 .list-group-item:hover { background: color-mix(in srgb, var(--card-bg) 92%, var(--accent)); }
 
 /* Receipt list items */
-.receipt-item { transition: transform .15s ease, box-shadow .15s ease; }
+.list-group-item.receipt-item { color: var(--fg); transition: transform .15s ease, box-shadow .15s ease; }
 .receipt-item:hover { transform: translateY(-1px); box-shadow: var(--shadow-sm); }
 .receipt-avatar {
   flex: 0 0 42px;
@@ -237,6 +237,27 @@ body { padding-bottom: env(safe-area-inset-bottom); }
   color: var(--fg);
   white-space: nowrap;
 }
+/* Keep the avatar letter and the outline buttons readable on the dark card. */
+[data-theme="dark"] .receipt-avatar { color: #9cc3ff; }
+[data-theme="dark"] .btn-outline-primary {
+  --bs-btn-color: #9cc3ff;
+  --bs-btn-border-color: rgba(156, 195, 255, 0.55);
+  --bs-btn-hover-color: #9cc3ff;
+  --bs-btn-hover-bg: rgba(156, 195, 255, 0.16);
+  --bs-btn-hover-border-color: #9cc3ff;
+  --bs-btn-active-bg: rgba(156, 195, 255, 0.24);
+  --bs-btn-active-border-color: #9cc3ff;
+}
+[data-theme="dark"] .btn-outline-danger {
+  --bs-btn-color: #ff8b95;
+  --bs-btn-border-color: rgba(255, 139, 149, 0.55);
+  --bs-btn-hover-color: #ff8b95;
+  --bs-btn-hover-bg: rgba(255, 139, 149, 0.16);
+  --bs-btn-hover-border-color: #ff8b95;
+  --bs-btn-active-bg: rgba(255, 139, 149, 0.24);
+  --bs-btn-active-border-color: #ff8b95;
+}
+[data-theme="dark"] .form-control::placeholder { color: var(--muted); opacity: 1; }
 
 /* Alerts */
 .alert { border-radius: var(--radius-md); border: none; }
