@@ -376,6 +376,40 @@ export async function downloadBackup(fileId, passphrase) {
   return obj;
 }
 
+// Works out the passphrase, key envelope and Keep rotation that every cloud
+// upload must use. Scheduled backups, "Back up now" and merges all go through
+// this one function, so they encrypt and rotate in the same way.
+// `locked` means encryption is on but neither the device key nor a session
+// passphrase is available, so an encrypted upload cannot be made.
+export async function getUploadPlan() {
+  const s = await getSettings();
+  const plan = {
+    pass: getSessionPassphrase(),
+    keyEnvelope: null,
+    retention: s.cloudBackupRetention || 5,
+    encrypted: false,
+    locked: false,
+  };
+  if (s.cloudEncrypt) {
+    let pass = '';
+    if (s.cloudKeyMode === 'device') {
+      pass = await getDeviceKey();
+      if (pass) plan.keyEnvelope = s.cloudKeyEnvelope;
+    }
+    if (!pass) pass = plan.pass;
+    plan.pass = pass;
+    plan.locked = !pass;
+  }
+  plan.encrypted = !!plan.pass;
+  return plan;
+}
+
+// True when a cloud backup must carry the device key envelope, so a merge
+// keeps the recovery copy with the data.
+export function hasKeyEnvelope(plan) {
+  return !!(plan && plan.keyEnvelope && plan.keyEnvelope.recoveryWrap);
+}
+
 export async function autoBackupIfNeeded() {
   const s = await getSettings();
   if (s.cloudAutoBackup === false) return false;
@@ -385,25 +419,17 @@ export async function autoBackupIfNeeded() {
   const stale = !last || (Date.now() - Date.parse(last)) > days * 24 * 60 * 60 * 1000;
   if (!stale) return false;
   try {
-    const data = await exportBackup();
-    let pass = '';
-    let keyEnvelope = null;
-    if (s.cloudEncrypt) {
-      if (s.cloudKeyMode === 'device') {
-        pass = await getDeviceKey();
-        if (pass) keyEnvelope = s.cloudKeyEnvelope;
-      }
-      if (!pass) pass = getSessionPassphrase();
-      if (!pass) {
-        // Device key unavailable and no session passphrase; skip until the user
-        // re-enters a passphrase or recovers the device key.
-        try { await audit('cloud.backup.skipped', { reason: s.cloudKeyMode === 'device' ? 'device key unavailable' : 'no session passphrase' }); } catch (e) {}
-        return false;
-      }
+    const plan = await getUploadPlan();
+    if (plan.locked) {
+      // Device key unavailable and no session passphrase; skip until the user
+      // re-enters a passphrase or recovers the device key.
+      try { await audit('cloud.backup.skipped', { reason: s.cloudKeyMode === 'device' ? 'device key unavailable' : 'no session passphrase' }); } catch (e) {}
+      return false;
     }
-    const file = await uploadBackup(data, pass || undefined, { retention: s.cloudBackupRetention || 5, keyEnvelope });
+    const data = await exportBackup();
+    const file = await uploadBackup(data, plan.pass || undefined, { retention: plan.retention, keyEnvelope: plan.keyEnvelope });
     if (s.cloudEncrypt) {
-      const check = await verifyBackup(file.id, pass);
+      const check = await verifyBackup(file.id, plan.pass);
       await audit('cloud.backup.verified', { ok: check.ok, donations: check.donations });
     }
     return true;

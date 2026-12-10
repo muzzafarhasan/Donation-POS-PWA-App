@@ -345,6 +345,7 @@ function syncReason(r) {
   if (reason === 'not-connected') return i18n.tr('Connect to Google Drive in Settings first.');
   if (reason === 'upload-failed') return i18n.tr('Upload failed:') + ' ' + (r.error || '');
   if (reason === 'merge-failed') return i18n.tr('Merge stopped. Nothing was uploaded.') + ' ' + (r.error || '');
+  if (reason === 'encryption-locked') return i18n.tr('Cloud encryption is on, but there is no passphrase for this session. Enter the cloud passphrase or recover the device key, then try again.') + ' ' + i18n.tr('Nothing was uploaded.');
   return i18n.tr('Could not sync.');
 }
 

@@ -62,6 +62,8 @@ export async function flush() {
 // Uploads the current data (which includes the pending donations) and clears
 // the pending list only after the upload succeeds. `prepare` runs before the
 // export so a merge can fold cloud data into the local copy first.
+// The upload uses the same plan as a scheduled backup (device key, key
+// envelope and Keep rotation), so a merge is encrypted and rotated the same way.
 async function uploadPending(prepare) {
   if (!isOnline()) return { ok: false, reason: 'offline' };
   const ids = readPending();
@@ -71,15 +73,22 @@ async function uploadPending(prepare) {
   }
   try {
     const dataMod = await import('./data.js');
+    let plan = { pass: cb.getSessionPassphrase ? cb.getSessionPassphrase() : '', keyEnvelope: null, locked: false };
+    if (typeof cb.getUploadPlan === 'function') plan = await cb.getUploadPlan();
+    if (plan.locked) {
+      // Encryption is on but the device key is locked and no passphrase is set.
+      // Do not upload a plain copy in place of an encrypted one.
+      try { await dataMod.audit('cloud.backup.skipped', { reason: 'sync: encrypted, no passphrase' }); } catch (e) {}
+      return { ok: false, reason: 'encryption-locked', count: ids.length };
+    }
     if (typeof prepare === 'function') {
       // A prepare step can stop the sync by returning a result object. In that
       // case nothing is uploaded and the pending list stays as it is.
-      const stop = await prepare(dataMod, cb);
+      const stop = await prepare(dataMod, cb, plan);
       if (stop) return stop;
     }
     const backup = await dataMod.exportBackup();
-    const pass = cb.getSessionPassphrase ? cb.getSessionPassphrase() : '';
-    await cb.uploadBackup(backup, pass || undefined);
+    await cb.uploadBackup(backup, plan.pass || undefined, { keyEnvelope: plan.keyEnvelope, retention: plan.retention });
     clearPending();
     return { ok: true, count: ids.length };
   } catch (e) {
@@ -98,7 +107,7 @@ export function backupPending() { return uploadPending(null); }
 export async function mergePending() {
   const count = readPending().length;
   const fail = (error) => ({ ok: false, reason: 'merge-failed', count, error });
-  return uploadPending(async (dataMod, cb) => {
+  return uploadPending(async (dataMod, cb, plan) => {
     if (typeof cb.listBackups !== 'function' || typeof cb.downloadBackup !== 'function') {
       return fail('Cloud backup is not available.');
     }
@@ -107,7 +116,8 @@ export async function mergePending() {
     catch (e) { return fail(e && e.message ? e.message : String(e)); }
     if (!Array.isArray(files) || !files.length) return fail('No cloud backup was found.');
     const latest = files.slice().sort((a, b) => String(b.modifiedTime || '').localeCompare(String(a.modifiedTime || '')))[0];
-    const pass = cb.getSessionPassphrase ? cb.getSessionPassphrase() : '';
+    // Read the cloud copy with the same passphrase that the upload will use.
+    const pass = (plan && plan.pass) || '';
     let obj;
     try { obj = await cb.downloadBackup(latest.id, pass || undefined); }
     catch (e) { return fail(e && e.message ? e.message : String(e)); }
