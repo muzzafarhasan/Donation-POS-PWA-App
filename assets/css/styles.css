@@ -217,6 +217,27 @@ body { padding-bottom: env(safe-area-inset-bottom); }
 }
 .list-group-item:hover { background: color-mix(in srgb, var(--card-bg) 92%, var(--accent)); }
 
+/* Receipt list items */
+.receipt-item { transition: transform .15s ease, box-shadow .15s ease; }
+.receipt-item:hover { transform: translateY(-1px); box-shadow: var(--shadow-sm); }
+.receipt-avatar {
+  flex: 0 0 42px;
+  width: 42px; height: 42px;
+  border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 1.05rem;
+  letter-spacing: -0.01em;
+}
+.receipt-amount {
+  font-weight: 700;
+  font-size: 1.05rem;
+  color: var(--fg);
+  white-space: nowrap;
+}
+
 /* Alerts */
 .alert { border-radius: var(--radius-md); border: none; }
 .alert-warning { background: rgba(255, 193, 7, 0.15); color: #856404; }

@@ -1,4 +1,5 @@
 import { getDonations, deleteDonation, getSettings, saveDonation, refundDonation, getMembers, getMembersMap, resolveDonationMember, formatReceiptNo, can } from '../data.js';
+import * as sync from '../sync.js';
 import { formatMoney } from '../format.js';
 import * as i18n from '../i18n.js';
 
@@ -40,22 +41,29 @@ export async function render(container) {
       </div>
       <ul class="list-group">
         ${filtered.length === 0 ? '<li class="list-group-item text-muted">No receipts found.</li>' : ''}
-        ${filtered.map((d) => `
-          <li class="list-group-item">
-            <div class="d-flex justify-content-between align-items-start">
-              <div>
-                <div class="fw-semibold">${escapeHtml(d.donorName || 'Anonymous')}</div>
-                <div class="small text-muted">${escapeHtml(formatReceiptNo(d.receiptNo) || d.id)} · ${escapeHtml(d.purpose || '')} · ${escapeHtml(d.mode || '')} · ${(d.createdAt || '').slice(0,10)}</div>
-              </div>
-              <div class="text-end">
-                <div class="fw-bold">${formatMoney(d.amount)}</div>
-                <div class="btn-group btn-group-sm mt-1">
-                  <button class="btn btn-outline-primary view" data-id="${escapeAttr(d.id)}">View</button>
-                  ${can('donation.delete') ? `<button class="btn btn-outline-danger del" data-id="${escapeAttr(d.id)}">Delete</button>` : ''}
+        ${filtered.map((d) => {
+          const initial = (d.donorName || 'A').trim().charAt(0).toUpperCase() || 'A';
+          return `
+          <li class="list-group-item receipt-item">
+            <div class="d-flex align-items-center gap-3">
+              <div class="receipt-avatar">${escapeHtml(initial)}</div>
+              <div class="flex-grow-1 min-w-0">
+                <div class="d-flex justify-content-between align-items-baseline gap-2 flex-wrap">
+                  <span class="fw-semibold text-truncate">${escapeHtml(d.donorName || 'Anonymous')}</span>
+                  <span class="receipt-amount">${formatMoney(d.amount)}</span>
+                </div>
+                <div class="small text-muted text-truncate">${escapeHtml(formatReceiptNo(d.receiptNo) || d.id)} · ${escapeHtml(d.purpose || '')} · ${escapeHtml(d.mode || '')}</div>
+                <div class="d-flex justify-content-between align-items-center mt-2 gap-2 flex-wrap">
+                  <span class="small text-muted">${(d.createdAt || '').slice(0,10)}</span>
+                  <div class="btn-group btn-group-sm">
+                    <button class="btn btn-outline-primary view" data-id="${escapeAttr(d.id)}">View</button>
+                    ${can('donation.delete') ? `<button class="btn btn-outline-danger del" data-id="${escapeAttr(d.id)}">Delete</button>` : ''}
+                  </div>
                 </div>
               </div>
             </div>
-          </li>`).join('')}
+          </li>`;
+        }).join('')}
       </ul>
     </div>`;
   container.querySelector('#search').addEventListener('input', (e) => { search = e.target.value; rerender(container); });
@@ -350,6 +358,7 @@ function showUndoToast(d, container) {
   document.getElementById('undo-del').addEventListener('click', async () => {
     if (lastDeleted) {
       await saveDonation(lastDeleted);
+      if (!sync.isOnline()) sync.markPending(lastDeleted.id);
       lastDeleted = null;
       t.innerHTML = '';
       rerender(container);

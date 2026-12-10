@@ -218,6 +218,7 @@ export async function deleteDonation(id) {
   await addTombstone(id, null, rev);
   await audit('donation.deleted', { id, amount: removed ? removed.amount : null, donor: removed ? removed.donorName : null, rev });
   notify();
+  try { const s = await import('./sync.js'); if (typeof s.removePending === 'function') s.removePending(id); } catch (e) {}
 }
 
 // ---------- CRDT-style tombstones / conflict resolution ----------
