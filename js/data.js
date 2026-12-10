@@ -25,6 +25,7 @@ async function safeGet(store, key, fallback) {
     return v == null ? fallback : v;
   } catch (e) {
     console.error('storage read failed', e);
+    store._lastError = e.message || 'unknown';
     return fallback;
   }
 }
@@ -34,6 +35,17 @@ async function getAuditRaw() { return await safeGet(auditStore, 'log', []); }
 export async function getAuditLog() {
   const list = await getAuditRaw();
   return Array.isArray(list) ? list : [];
+}
+
+export async function lastStorageError() {
+  const s = await getSettings();
+  return s._lastStorageError || null;
+}
+
+export async function clearStorageError() {
+  const s = await getSettings();
+  s._lastStorageError = '';
+  await settingsStore.setItem('settings', s);
 }
 async function lastAuditHash() {
   const list = await getAuditLog();
@@ -78,6 +90,11 @@ export async function verifyAudit() {
 export async function getDonations() {
   const list = await safeGet(donationsStore, 'list', []);
   if (!Array.isArray(list)) return [];
+  // If storage failed, the error is stored on the donatio
+  if (donationsStore._lastError) {
+    console.error('Donation storage error:', donationsStore._lastError);
+    donationsStore._lastError = '';
+  }
   const out = [];
   for (const d of list) {
     if (!d || typeof d !== 'object') continue;

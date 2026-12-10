@@ -1,4 +1,4 @@
-import { getDonations, getCampaigns, getSettings, getMembers, getMembersMap, resolveDonationMember, can } from '../data.js';
+import { getDonations, getCampaigns, getSettings, getMembers, getMembersMap, resolveDonationMember, can, getExpenses } from '../data.js';
 import { formatMoney } from '../format.js';
 
 export const title = 'Reports';
@@ -31,6 +31,9 @@ export async function render(container) {
     return true;
   });
   const grand = filtered.reduce((s, d) => s + d.amount, 0);
+  const expenses = await getExpenses();
+  const expenseTotal = expenses.reduce((s, e) => s + e.amount, 0);
+  const expenseAvg = expenses.length ? Math.round(expenseTotal / expenses.length) : 0;
 
   // Analytics: unique/repeat donors, 14-day trend, campaign ROI
   const donorMap = new Map();
@@ -154,8 +157,12 @@ export async function render(container) {
         <div class="col-6 col-md-3"><div class="card"><div class="card-body py-2"><div class="small text-muted">Unique donors</div><div class="fw-bold">${uniqueDonors}</div></div></div></div>
         <div class="col-6 col-md-3"><div class="card"><div class="card-body py-2"><div class="small text-muted">Repeat donor rate</div><div class="fw-bold">${retention}%</div></div></div></div>
       </div>
+      <div class="col-6 col-md-3"><div class="card"><div class="card-body py-2"><div class="small text-muted">Expense total</div><div class="fw-bold">${formatMoney(expenseTotal)}</div></div></div></div>
+      <div class="col-6 col-md-3"><div class="card"><div class="card-body py-2"><div class="small text-muted">Avg expense</div><div class="fw-bold">${formatMoney(expenseAvg)}</div></div></div></div>
+      </div>
       <div class="card mb-3"><div class="card-body">
-        <h2 class="h6">14-day trend</h2>
+        <h2 class="h6">14-day trend</h2>"
+  
         <div style="display:flex;gap:3px;align-items:flex-end;">${trendBars}</div>
         <div class="d-flex justify-content-between small text-muted mt-1"><span>${escapeHtml(Object.keys(trend)[0] || '')}</span><span>${escapeHtml(Object.keys(trend)[Object.keys(trend).length - 1] || '')}</span></div>
       </div></div>
