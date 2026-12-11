@@ -139,9 +139,10 @@ body { padding-bottom: env(safe-area-inset-bottom); }
 .form-check-input:checked { background-color: var(--accent); border-color: var(--accent); }
 .invalid-feedback { font-size: 0.82rem; }
 
-/* Mobile safety: nothing may push the form wider than the screen */
+/* Mobile safety: nothing may push the form wider than the screen.
+   Do not use overflow-x: clip on .app-main: iOS Safari has a bug where it
+   stops the page from scrolling, and this app must always scroll down. */
 .container { max-width: 100%; }
-.app-main { overflow-x: clip; }
 .form-control, .form-select, textarea, input { max-width: 100%; }
 .form-check { min-width: 0; }
 .form-check-label { min-width: 0; overflow-wrap: anywhere; }

@@ -52,8 +52,12 @@ export async function render(container) {
         </div>
         <div class="mb-3">
           <label for="donor-member" class="form-label">Member</label>
-          <select class="form-select" id="donor-member"></select>
-          <div class="small text-muted mt-1">Defaults to "Walk-in" if no member is selected.</div>
+          <div class="position-relative">
+            <input type="text" class="form-control" id="donor-member" placeholder="Search member by name or phone" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="member-options" aria-autocomplete="list">
+            <div id="member-options" class="list-group position-absolute w-100 shadow-sm d-none" role="listbox" style="z-index:1080;max-height:240px;overflow-y:auto;"></div>
+          </div>
+          <input type="hidden" id="donor-member-id" value="walkin">
+          <div class="small text-muted mt-1">Type to search. Defaults to "Walk-in" if no member is selected.</div>
         </div>
         <div class="mb-3">
           <label for="purpose" class="form-label">Purpose</label>
@@ -163,10 +167,75 @@ export async function render(container) {
     branchSel.innerHTML = branches.map((b) => `<option value="${escapeAttr(b)}">${escapeHtml(b)}</option>`).join('');
   }
   const members = await getMembers();
-  const memberSel = container.querySelector('#donor-member');
-  if (memberSel) {
-    memberSel.innerHTML = members.map((m) => `<option value="${escapeAttr(m.id)}"${m.id === 'walkin' ? ' selected' : ''}>${escapeHtml(m.name)}${m.contactNo ? ' · ' + escapeHtml(m.contactNo) : ''}</option>`).join('');
-  }
+  const memberInput = container.querySelector('#donor-member');
+  const memberList = container.querySelector('#member-options');
+  const memberIdInput = container.querySelector('#donor-member-id');
+  const memberLabel = (m) => m.name + (m.contactNo ? ' · ' + m.contactNo : '');
+  let selectedMember = members.find((m) => m.id === 'walkin') || members[0] || { id: 'walkin', name: 'Walk-in', contactNo: '' };
+  let filteredMembers = [];
+  let activeIndex = -1;
+
+  const paintMemberRows = () => {
+    if (!memberList) return;
+    memberList.innerHTML = filteredMembers.map((m, i) => `<button type="button" class="list-group-item list-group-item-action${i === activeIndex ? ' active' : ''}" role="option" aria-selected="${i === activeIndex}" data-id="${escapeAttr(m.id)}">${escapeHtml(m.name)}${m.contactNo ? `<span class="small text-muted ms-2">${escapeHtml(m.contactNo)}</span>` : ''}</button>`).join('') || '<div class="list-group-item small text-muted">No members match.</div>';
+    memberList.querySelectorAll('button[data-id]').forEach((b) => {
+      b.addEventListener('mousedown', (e) => { e.preventDefault(); chooseMember(b.dataset.id); });
+    });
+  };
+
+  const openMemberList = (showAll) => {
+    const q = (memberInput.value || '').trim().toLowerCase();
+    filteredMembers = (!q || showAll) ? members.slice() : members.filter((m) => memberLabel(m).toLowerCase().includes(q));
+    activeIndex = filteredMembers.length ? 0 : -1;
+    paintMemberRows();
+    memberList.classList.remove('d-none');
+    memberInput.setAttribute('aria-expanded', 'true');
+  };
+
+  const closeMemberList = () => {
+    memberList.classList.add('d-none');
+    memberInput.setAttribute('aria-expanded', 'false');
+    activeIndex = -1;
+  };
+
+  const chooseMember = (id) => {
+    const m = members.find((x) => x.id === id) || { id: 'walkin', name: 'Walk-in' };
+    selectedMember = m;
+    memberIdInput.value = m.id;
+    memberInput.value = memberLabel(m);
+    closeMemberList();
+  };
+
+  chooseMember(selectedMember.id);
+  memberInput.addEventListener('focus', () => { openMemberList(true); memberInput.select(); });
+  memberInput.addEventListener('click', () => { if (memberList.classList.contains('d-none')) openMemberList(true); });
+  memberInput.addEventListener('input', () => openMemberList(false));
+  memberInput.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (memberList.classList.contains('d-none')) openMemberList(true);
+      else { activeIndex = Math.min(activeIndex + 1, filteredMembers.length - 1); paintMemberRows(); }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      activeIndex = Math.max(activeIndex - 1, 0);
+      paintMemberRows();
+    } else if (e.key === 'Enter') {
+      if (!memberList.classList.contains('d-none') && filteredMembers[activeIndex]) {
+        e.preventDefault();
+        chooseMember(filteredMembers[activeIndex].id);
+      }
+    } else if (e.key === 'Escape') {
+      closeMemberList();
+    }
+  });
+  memberInput.addEventListener('blur', () => {
+    // Delay so a click on an option still lands.
+    setTimeout(() => {
+      if (memberList.classList.contains('d-none')) return;
+      closeMemberList();
+      memberInput.value = memberLabel(selectedMember);
+    }, 150);
+  });
   const amountInput = container.querySelector('#amount');
   amountInput.addEventListener('input', () => {
     buffer = amountInput.value;
@@ -219,8 +288,8 @@ export async function render(container) {
     const donationType = container.querySelector('#dtype') ? container.querySelector('#dtype').value : 'cash';
     const item = container.querySelector('#item') ? container.querySelector('#item').value.trim() : '';
     const quantity = container.querySelector('#quantity') ? (parseInt(container.querySelector('#quantity').value, 10) || 1) : 1;
-    const memberSel2 = container.querySelector('#donor-member');
-    const memberId = memberSel2 ? memberSel2.value : 'walkin';
+    const memberIdInput2 = container.querySelector('#donor-member-id');
+    const memberId = memberIdInput2 ? memberIdInput2.value : 'walkin';
     const member = (await (await import('../data.js')).getMembers()).find((m) => m.id === memberId) || { id: 'walkin', name: 'Walk-in' };
     const donor = member.name || 'Walk-in';
     const purpose = container.querySelector('#purpose').value;

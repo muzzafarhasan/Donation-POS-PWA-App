@@ -1,5 +1,4 @@
-import { getDonations, getSettings, exportBackup, validateBackup, applyBackup, clearAll, updateSettings, encryptBackup, decryptBackup, loadSampleData, getCampaigns, saveCampaign, deleteCampaign, getPledges, savePledge, deletePledge, collectPledge, skipPledge, togglePledge, getRoles, saveRole, deleteRole, verifyAudit, verifyDonations, importDonationsFromRows, parseCSV, reconcileSettlements, getShifts, startShift, endShift, getExpenses, saveExpense, deleteExpense, getInventory, adjustInventory, getBranches, saveBranches, getMembers, getMembersMap, resolveDonationMember, getCurrentUser, can, authenticatePin, setCurrentUser, getAuditLog } from '../data.js';
-import { formatMoney } from '../format.js';
+import { getDonations, getSettings, exportBackup, validateBackup, applyBackup, clearAll, updateSettings, encryptBackup, decryptBackup, loadSampleData, getRoles, saveRole, deleteRole, verifyAudit, verifyDonations, importDonationsFromRows, parseCSV, reconcileSettlements, getShifts, startShift, endShift, getInventory, adjustInventory, getMembers, getMembersMap, resolveDonationMember, getCurrentUser, can, authenticatePin, setCurrentUser, getAuditLog } from '../data.js';
 import { isBackupStale } from '../data.js';
 import * as cloudBackup from '../cloudBackup.js';
 import * as fileAccess from '../fileAccess.js';
@@ -197,33 +196,6 @@ export async function render(container) {
         </div>
       </div>
 
-      <!-- Campaigns -->
-      <div class="card mb-3">
-        <div class="card-body">
-          <h2 class="h6 mb-2">Campaigns / Funds</h2>
-          <div id="campaigns-list" class="mb-2"></div>
-          <div class="input-group mb-2">
-            <input type="text" class="form-control" id="camp-name" placeholder="Campaign name">
-            <input type="number" class="form-control" id="camp-target" placeholder="Target (Rs)">
-            <button class="btn btn-outline-primary" id="camp-add" type="button">Add</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Expenses -->
-      <div class="card mb-3">
-        <div class="card-body">
-          <h2 class="h6 mb-2">Expenses (outflows)</h2>
-          <div id="expenses-list" class="mb-2"></div>
-          <div class="row g-2 mb-2">
-            <div class="col-6"><input type="text" class="form-control" id="exp-cat" placeholder="Category"></div>
-            <div class="col-6"><input type="number" step="0.01" class="form-control" id="exp-amount" placeholder="Amount (Rs)"></div>
-            <div class="col-12"><input type="text" class="form-control" id="exp-note" placeholder="Note"></div>
-          </div>
-          <button class="btn btn-outline-primary btn-sm" id="exp-add" type="button">Add expense</button>
-        </div>
-      </div>
-
       <!-- Inventory -->
       <div class="card mb-3">
         <div class="card-body">
@@ -234,18 +206,6 @@ export async function render(container) {
             <div class="col-6"><input type="number" class="form-control" id="inv-qty" placeholder="Qty (±)"></div>
           </div>
           <button class="btn btn-outline-primary btn-sm" id="inv-add" type="button">Adjust stock</button>
-        </div>
-      </div>
-
-      <!-- Branches -->
-      <div class="card mb-3">
-        <div class="card-body">
-          <h2 class="h6 mb-2">Branches / locations</h2>
-          <div id="branches-list" class="mb-2"></div>
-          <div class="input-group mb-2">
-            <input type="text" class="form-control" id="branch-name" placeholder="Branch name">
-            <button class="btn btn-outline-primary" id="branch-add" type="button">Add</button>
-          </div>
         </div>
       </div>
 
@@ -361,22 +321,6 @@ export async function render(container) {
         </div>
       </div>
 
-      <!-- Pledges -->
-      <div class="card mb-3">
-        <div class="card-body">
-          <h2 class="h6 mb-2">Recurring pledges</h2>
-          <div id="pledges-list" class="mb-2"></div>
-          <div class="row g-2 mb-2">
-            <div class="col-6"><input type="text" class="form-control" id="pl-donor" placeholder="Donor"></div>
-            <div class="col-6"><input type="number" step="0.01" class="form-control" id="pl-amount" placeholder="Amount (Rs)"></div>
-            <div class="col-6"><input type="text" class="form-control" id="pl-purpose" placeholder="Purpose"></div>
-            <div class="col-6"><input type="date" class="form-control" id="pl-due" placeholder="Next due"></div>
-            <div class="col-12"><select class="form-select" id="pl-freq"><option value="monthly">Monthly</option><option value="weekly">Weekly</option><option value="quarterly">Quarterly</option><option value="yearly">Yearly</option></select></div>
-          </div>
-          <button class="btn btn-outline-primary btn-sm" id="pl-add" type="button">Add pledge</button>
-        </div>
-      </div>
-
       <!-- Roles -->
       <div class="card mb-3">
         <div class="card-body">
@@ -384,7 +328,7 @@ export async function render(container) {
           <div id="roles-list" class="mb-2"></div>
           <div class="row g-2 mb-2">
             <div class="col-4"><input type="text" class="form-control" id="role-name" placeholder="Name"></div>
-            <div class="col-4"><input type="text" class="form-control" id="role-role" placeholder="Role (admin/cashier)"></div>
+            <div class="col-4"><select class="form-select" id="role-role"><option value="cashier">Cashier</option><option value="manager">Manager</option><option value="admin">Admin</option></select></div>
             <div class="col-4"><input type="password" inputmode="numeric" class="form-control" id="role-pin" placeholder="PIN"></div>
           </div>
           <button class="btn btn-outline-primary btn-sm" id="role-add" type="button">Add role</button>
@@ -741,45 +685,6 @@ export async function render(container) {
     alert(i18n.tr('All data cleared.'));
   });
 
-  // Campaigns list + add
-  const renderCampaigns = async () => {
-    const list = await getCampaigns();
-    const el = container.querySelector('#campaigns-list');
-    if (!el) return;
-    el.innerHTML = list.map((c) => `<div class="d-flex justify-content-between align-items-center mb-1"><span>${escapeHtml(c.name)} (target ${formatMoney(c.target || 0)})</span><button class="btn btn-sm btn-outline-danger del-camp" data-id="${escapeAttr(c.id)}">x</button></div>`).join('') || '<div class="text-muted small">No campaigns.</div>';
-    el.querySelectorAll('.del-camp').forEach((b) => b.addEventListener('click', async () => { await deleteCampaign(b.dataset.id); renderCampaigns(); }));
-  };
-  renderCampaigns();
-  container.querySelector('#camp-add').addEventListener('click', async () => {
-    const name = container.querySelector('#camp-name').value.trim();
-    if (!name) return;
-    const target = Math.round((parseFloat(container.querySelector('#camp-target').value) || 0) * 100);
-    await saveCampaign({ id: 'camp-' + Date.now(), name, target });
-    container.querySelector('#camp-name').value = '';
-    container.querySelector('#camp-target').value = '';
-    renderCampaigns();
-  });
-
-  // Expenses list + add
-  const renderExpenses = async () => {
-    const list = await getExpenses();
-    const el = container.querySelector('#expenses-list');
-    if (!el) return;
-    el.innerHTML = list.map((e) => `<div class="d-flex justify-content-between align-items-center mb-1"><span>${escapeHtml(e.category || 'Expense')} — ${formatMoney(e.amount)} ${e.note ? '· ' + escapeHtml(e.note) : ''}</span><button class="btn btn-sm btn-outline-danger del-exp" data-id="${escapeAttr(e.id)}">x</button></div>`).join('') || '<div class="text-muted small">No expenses.</div>';
-    el.querySelectorAll('.del-exp').forEach((b) => b.addEventListener('click', async () => { await deleteExpense(b.dataset.id); renderExpenses(); }));
-  };
-  renderExpenses();
-  container.querySelector('#exp-add').addEventListener('click', async () => {
-    const cat = container.querySelector('#exp-cat').value.trim() || 'Expense';
-    const amt = Math.round((parseFloat(container.querySelector('#exp-amount').value) || 0) * 100);
-    if (amt <= 0) { alert(i18n.tr('Amount required.')); return; }
-    await saveExpense({ id: 'exp-' + Date.now(), category: cat, amount: amt, note: container.querySelector('#exp-note').value.trim(), createdAt: new Date().toISOString() });
-    container.querySelector('#exp-cat').value = '';
-    container.querySelector('#exp-amount').value = '';
-    container.querySelector('#exp-note').value = '';
-    renderExpenses();
-  });
-
   // Inventory list + adjust
   const renderInventory = async () => {
     const list = await getInventory();
@@ -796,31 +701,6 @@ export async function render(container) {
     container.querySelector('#inv-item').value = '';
     container.querySelector('#inv-qty').value = '';
     renderInventory();
-  });
-
-  // Branches list + add
-  const renderBranches = async () => {
-    const list = await getBranches();
-    const el = container.querySelector('#branches-list');
-    if (!el) return;
-    el.innerHTML = list.map((b) => `<div class="d-flex justify-content-between align-items-center mb-1"><span>${escapeHtml(b)}</span><button class="btn btn-sm btn-outline-danger del-branch" data-name="${escapeAttr(b)}">x</button></div>`).join('');
-    el.querySelectorAll('.del-branch').forEach((btn) => btn.addEventListener('click', async () => {
-      const name = btn.dataset.name;
-      const list = (await getBranches()).filter((x) => x !== name);
-      if (list.length === 0) list.push('Main');
-      await saveBranches(list);
-      renderBranches();
-    }));
-  };
-  renderBranches();
-  container.querySelector('#branch-add').addEventListener('click', async () => {
-    const name = container.querySelector('#branch-name').value.trim();
-    if (!name) return;
-    const list = await getBranches();
-    if (!list.includes(name)) list.push(name);
-    await saveBranches(list);
-    container.querySelector('#branch-name').value = '';
-    renderBranches();
   });
 
   // Receipt template save
@@ -897,40 +777,6 @@ export async function render(container) {
     catch (e) { alert(i18n.tr('Could not create a recovery code.')); }
   });
 
-  // Pledges list + add
-  const renderPledges = async () => {
-    const list = await getPledges();
-    const el = container.querySelector('#pledges-list');
-    if (!el) return;
-    el.innerHTML = list.map((p) => `<div class="d-flex justify-content-between align-items-center mb-1"><span>${escapeHtml(p.donorName)} — ${formatMoney(p.amount)} (due ${escapeHtml(p.nextDue || '')}, ${escapeHtml(p.frequency || 'monthly')})${p.active === false ? ' · paused' : ''}</span><span><button class="btn btn-sm btn-outline-success collect-pl me-1" data-id="${escapeAttr(p.id)}">Collect</button><button class="btn btn-sm btn-outline-secondary skip-pl me-1" data-id="${escapeAttr(p.id)}">Skip</button><button class="btn btn-sm btn-outline-secondary toggle-pl me-1" data-id="${escapeAttr(p.id)}">${p.active === false ? 'Resume' : 'Pause'}</button><button class="btn btn-sm btn-outline-danger del-pl" data-id="${escapeAttr(p.id)}">x</button></span></div>`).join('') || '<div class="text-muted small">No pledges.</div>';
-    el.querySelectorAll('.del-pl').forEach((b) => b.addEventListener('click', async () => { await deletePledge(b.dataset.id); renderPledges(); }));
-    el.querySelectorAll('.skip-pl').forEach((b) => b.addEventListener('click', async () => { const p = (await getPledges()).find((x) => x.id === b.dataset.id); if (p) await skipPledge(p); await renderPledges(); }));
-    el.querySelectorAll('.toggle-pl').forEach((b) => b.addEventListener('click', async () => { const p = (await getPledges()).find((x) => x.id === b.dataset.id); if (p) await togglePledge(p); await renderPledges(); }));
-    el.querySelectorAll('.collect-pl').forEach((b) => b.addEventListener('click', async () => {
-      const pledge = (await getPledges()).find((x) => x.id === b.dataset.id);
-      if (!pledge) return;
-      const amtStr = prompt(i18n.tr('Amount to collect (Rs):'), (pledge.amount / 100).toFixed(2));
-      if (amtStr === null) return;
-      const amt = Math.round((parseFloat(amtStr) || 0) * 100);
-      if (amt <= 0) { alert(i18n.tr('Invalid amount.')); return; }
-      const mode = prompt(i18n.tr('Payment mode (cash/easypaisa/cheque):'), 'cash') || 'cash';
-      await collectPledge(pledge, amt, mode.trim().toLowerCase());
-      alert(i18n.tr('Pledge collected. Next due advanced.'));
-      await renderPledges();
-    }));
-  };
-  renderPledges();
-  container.querySelector('#pl-add').addEventListener('click', async () => {
-    const donor = container.querySelector('#pl-donor').value.trim();
-    const amount = Math.round((parseFloat(container.querySelector('#pl-amount').value) || 0) * 100);
-    if (!donor || amount <= 0) return;
-    const freqEl = container.querySelector('#pl-freq');
-    await savePledge({ id: 'pl-' + Date.now(), donorName: donor, amount, purpose: container.querySelector('#pl-purpose').value.trim() || 'General', nextDue: container.querySelector('#pl-due').value || new Date().toISOString().slice(0,10), active: true, frequency: freqEl ? freqEl.value : 'monthly' });
-    container.querySelector('#pl-donor').value = '';
-    container.querySelector('#pl-amount').value = '';
-    renderPledges();
-  });
-
   // Roles list + add
   const renderRoles = async () => {
     const list = await getRoles();
@@ -947,7 +793,7 @@ export async function render(container) {
     if (!name || !/^\d{4,8}$/.test(pin)) { alert(i18n.tr('Name and 4-8 digit PIN required.')); return; }
     await saveRole({ name, role, pin });
     container.querySelector('#role-name').value = '';
-    container.querySelector('#role-role').value = '';
+    container.querySelector('#role-role').value = 'cashier';
     container.querySelector('#role-pin').value = '';
     renderRoles();
   });
