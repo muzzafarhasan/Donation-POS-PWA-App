@@ -14,7 +14,6 @@ const SHELL_ASSETS = [
   './js/screens/home.js',
   './js/screens/donate.js',
   './js/screens/receipts.js',
-  './js/screens/donors.js',
   './js/screens/members.js',
   './js/screens/till.js',
   './js/screens/reports.js',

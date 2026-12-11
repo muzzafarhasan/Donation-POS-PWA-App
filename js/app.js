@@ -88,6 +88,9 @@ async function renderCurrent() {
       const link = nav.querySelector(`a.app-nav__link[href="${href}"]`);
       if (link) link.style.display = can('settings.access') ? '' : 'none';
     });
+    // hide old #/donors link (merged into Members)
+    const donorsLink = nav.querySelector('a.app-nav__link[href="#/donors"]');
+    if (donorsLink) donorsLink.style.display = 'none';
   }
   updateScrollFades();
   if (!screen) return;
@@ -540,16 +543,15 @@ window.addEventListener('DOMContentLoaded', async () => {
     document.dispatchEvent(new CustomEvent('installavailable'));
   });
   // register routes
-  const [home, donate, receipts, donors, members, till, reports, settings, verify, campaigns, pledges, branches, expenses] = await Promise.all([
+  const [home, donate, receipts, members, till, reports, settings, verify, campaigns, pledges, branches, expenses] = await Promise.all([
     import('./screens/home.js'), import('./screens/donate.js'), import('./screens/receipts.js'),
-    import('./screens/donors.js'), import('./screens/members.js'), import('./screens/till.js'), import('./screens/reports.js'),
+    import('./screens/members.js'), import('./screens/till.js'), import('./screens/reports.js'),
     import('./screens/settings.js'), import('./screens/verify.js'),
     import('./screens/campaigns.js'), import('./screens/pledges.js'), import('./screens/branches.js'), import('./screens/expenses.js'),
   ]);
   registerRoute('#/', home);
   registerRoute('#/donate', donate);
   registerRoute('#/receipts', receipts);
-  registerRoute('#/donors', donors);
   registerRoute('#/members', members);
   registerRoute('#/till', till);
   registerRoute('#/reports', reports);
