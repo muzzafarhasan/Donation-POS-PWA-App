@@ -17,6 +17,9 @@ export async function render(container) {
   const members = await getMembers();
   currentMemberMap = getMembersMap(members);
   const all = raw.map((d) => ({ ...d, donorName: resolveDonationMember(currentMemberMap, d).name }));
+  const pendingIds = sync.pendingIds ? sync.pendingIds() : [];
+  // Check for storage errors that would make the ledger appear empty
+  const storageError = donationsStore._lastError || '';
   const filtered = all.filter((d) => {
     const q = search.toLowerCase();
     const matchQ = !q || (d.donorName || '').toLowerCase().includes(q) || (d.purpose || '').toLowerCase().includes(q) || (d.note || '').toLowerCase().includes(q);
@@ -26,8 +29,16 @@ export async function render(container) {
     return matchQ && matchFrom && matchTo;
   }).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 
+  // Show storage error at top if donations couldn't be read
+  const errorHtml = storageError ? `
+    <div class="alert alert-danger mt-3" role="alert">
+      <strong>Storage error:</strong> ${escapeHtml(storageError)}
+      <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>` : '';
+
   container.innerHTML = `
     <div class="container py-3">
+      ${errorHtml}
       <div class="row g-2 mb-3">
         <div class="col-12">
           <input type="search" class="form-control" id="search" placeholder="Search donor, purpose, note" value="${escapeAttr(search)}">
@@ -43,14 +54,16 @@ export async function render(container) {
         ${filtered.length === 0 ? '<li class="list-group-item text-muted">No receipts found.</li>' : ''}
         ${filtered.map((d) => {
           const initial = (d.donorName || 'A').trim().charAt(0).toUpperCase() || 'A';
+          const isOffline = pendingIds.includes(d.id || '');
           return `
-          <li class="list-group-item receipt-item">
+          <li class="list-group-item receipt-item${isOffline ? ' offline' : ''}">
             <div class="d-flex align-items-center gap-3">
               <div class="receipt-avatar">${escapeHtml(initial)}</div>
               <div class="flex-grow-1 min-w-0">
                 <div class="d-flex justify-content-between align-items-baseline gap-2 flex-wrap">
                   <span class="fw-semibold text-truncate">${escapeHtml(d.donorName || 'Anonymous')}</span>
                   <span class="receipt-amount">${formatMoney(d.amount)}</span>
+                  ${isOffline ? '<span class="badge bg-warning text-dark small offline-badge">offline</span>' : ''}
                 </div>
                 <div class="small text-muted text-truncate">${escapeHtml(formatReceiptNo(d.receiptNo) || d.id)} · ${escapeHtml(d.purpose || '')} · ${escapeHtml(d.mode || '')}</div>
                 <div class="d-flex justify-content-between align-items-center mt-2 gap-2 flex-wrap">
