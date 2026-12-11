@@ -1,4 +1,4 @@
-import { getDonations, getSettings, updateSettings, saveClose, getCloses, getRoles, verifyRolePin, DENOMS, denomTotal } from '../data.js';
+import { getDonations, getSettings, updateSettings, saveClose, getCloses, getRoles, verifyRolePin, roleHasPermission, DENOMS, denomTotal } from '../data.js';
 import { formatMoney, paiseFromBuffer, paiseToBuffer } from '../format.js';
 import * as i18n from '../i18n.js';
 
@@ -106,7 +106,7 @@ export async function render(container) {
   if (closeBtn) {
     closeBtn.addEventListener('click', async () => {
       const roles = await getRoles();
-      const approvers = roles.filter((r) => r.role === 'admin' || r.role === 'manager');
+      const approvers = roles.filter((r) => roleHasPermission(r.role, 'till.approve'));
       if (approvers.length === 0) { alert(i18n.tr('No approver roles configured. Set up roles in Settings first.')); return; }
       const name = prompt(i18n.tr('Approver name:'));
       if (!name) return;

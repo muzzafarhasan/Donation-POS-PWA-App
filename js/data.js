@@ -90,11 +90,9 @@ export async function verifyAudit() {
 export async function getDonations() {
   const list = await safeGet(donationsStore, 'list', []);
   if (!Array.isArray(list)) return [];
-  // If storage failed, the error is stored on the donatio
-  if (donationsStore._lastError) {
-    console.error('Donation storage error:', donationsStore._lastError);
-    donationsStore._lastError = '';
-  }
+  // If storage failed, the error is stored on the donation (kept visible)
+  // Do NOT clear it here - let the UI decide when to clear it
+  const hadStorageError = !!(donationsStore._lastError);
   const out = [];
   for (const d of list) {
     if (!d || typeof d !== 'object') continue;
@@ -488,11 +486,21 @@ export function clearCurrentUser() {
   try { sessionStorage.removeItem(SESSION_USER_KEY); } catch (e) {}
 }
 
+// The role list for pickers. It comes from the permission map above, so a new
+// role with permissions is selectable and the two lists cannot drift apart.
+export function getRoleNames() {
+  return Object.keys(ROLE_PERMISSIONS);
+}
+
+export function roleHasPermission(role, action) {
+  if (role === 'admin') return true;
+  return (ROLE_PERMISSIONS[role] || []).includes(action);
+}
+
 export function can(action) {
   const user = getCurrentUser();
   const role = (user && user.role) || 'admin';
-  if (role === 'admin') return true;
-  return (ROLE_PERMISSIONS[role] || []).includes(action);
+  return roleHasPermission(role, action);
 }
 
 export function requirePermission(action) {

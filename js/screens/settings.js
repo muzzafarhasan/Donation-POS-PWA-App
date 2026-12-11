@@ -1,4 +1,4 @@
-import { getDonations, getSettings, exportBackup, validateBackup, applyBackup, clearAll, updateSettings, encryptBackup, decryptBackup, loadSampleData, getRoles, saveRole, deleteRole, verifyAudit, verifyDonations, importDonationsFromRows, parseCSV, reconcileSettlements, getShifts, startShift, endShift, getInventory, adjustInventory, getMembers, getMembersMap, resolveDonationMember, getCurrentUser, can, authenticatePin, setCurrentUser, getAuditLog } from '../data.js';
+import { getDonations, getSettings, exportBackup, validateBackup, applyBackup, clearAll, updateSettings, encryptBackup, decryptBackup, loadSampleData, getRoles, saveRole, deleteRole, verifyAudit, verifyDonations, importDonationsFromRows, parseCSV, reconcileSettlements, getShifts, startShift, endShift, getInventory, adjustInventory, getMembers, getMembersMap, resolveDonationMember, getCurrentUser, can, authenticatePin, setCurrentUser, getAuditLog, getRoleNames } from '../data.js';
 import { isBackupStale } from '../data.js';
 import * as cloudBackup from '../cloudBackup.js';
 import * as fileAccess from '../fileAccess.js';
@@ -61,6 +61,10 @@ export async function render(container) {
     : i18n.tr('Device key is off. Scheduled encrypted backups need the session passphrase after restart.');
 
   const me = getCurrentUser() || { name: 'Owner', role: 'admin' };
+  // The role picker is built from the permission map in data.js.
+  const roleNames = getRoleNames();
+  const defaultRole = roleNames.includes('cashier') ? 'cashier' : (roleNames[0] || '');
+  const roleOptions = roleNames.map((r) => `<option value="${escapeAttr(r)}"${r === defaultRole ? ' selected' : ''}>${escapeHtml(r.charAt(0).toUpperCase() + r.slice(1))}</option>`).join('');
   container.innerHTML = `
     <div class="container py-3">
       <div class="card mb-3"><div class="card-body d-flex justify-content-between align-items-center gap-2">
@@ -328,7 +332,7 @@ export async function render(container) {
           <div id="roles-list" class="mb-2"></div>
           <div class="row g-2 mb-2">
             <div class="col-4"><input type="text" class="form-control" id="role-name" placeholder="Name"></div>
-            <div class="col-4"><select class="form-select" id="role-role"><option value="cashier">Cashier</option><option value="manager">Manager</option><option value="admin">Admin</option></select></div>
+            <div class="col-4"><select class="form-select" id="role-role">${roleOptions}</select></div>
             <div class="col-4"><input type="password" inputmode="numeric" class="form-control" id="role-pin" placeholder="PIN"></div>
           </div>
           <button class="btn btn-outline-primary btn-sm" id="role-add" type="button">Add role</button>
@@ -788,12 +792,12 @@ export async function render(container) {
   renderRoles();
   container.querySelector('#role-add').addEventListener('click', async () => {
     const name = container.querySelector('#role-name').value.trim();
-    const role = container.querySelector('#role-role').value.trim() || 'cashier';
+    const role = container.querySelector('#role-role').value.trim() || defaultRole;
     const pin = container.querySelector('#role-pin').value.trim();
     if (!name || !/^\d{4,8}$/.test(pin)) { alert(i18n.tr('Name and 4-8 digit PIN required.')); return; }
     await saveRole({ name, role, pin });
     container.querySelector('#role-name').value = '';
-    container.querySelector('#role-role').value = 'cashier';
+    container.querySelector('#role-role').value = defaultRole;
     container.querySelector('#role-pin').value = '';
     renderRoles();
   });
