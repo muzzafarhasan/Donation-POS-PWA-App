@@ -53,11 +53,11 @@ export async function render(container) {
         <div class="mb-3">
           <label for="donor-member" class="form-label">Member</label>
           <div class="position-relative">
-            <input type="text" class="form-control" id="donor-member" placeholder="Search member by name or phone" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="member-options" aria-autocomplete="list">
+            <input type="text" class="form-control" id="donor-member" placeholder="Search by name, phone, or ID card no" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="member-options" aria-autocomplete="list">
             <div id="member-options" class="list-group position-absolute w-100 shadow-sm d-none" role="listbox" style="z-index:1080;max-height:240px;overflow-y:auto;"></div>
           </div>
           <input type="hidden" id="donor-member-id" value="walkin">
-          <div class="small text-muted mt-1">Type to search. Defaults to "Walk-in" if no member is selected.</div>
+          <div class="small text-muted mt-1">Type to search by name, phone, or ID card number.</div>
         </div>
         <div class="mb-3">
           <label for="purpose" class="form-label">Purpose</label>
@@ -171,13 +171,14 @@ export async function render(container) {
   const memberList = container.querySelector('#member-options');
   const memberIdInput = container.querySelector('#donor-member-id');
   const memberLabel = (m) => m.name + (m.contactNo ? ' · ' + m.contactNo : '');
+  const memberSearchText = (m) => (m.name + ' ' + m.contactNo + ' ' + (m.idCardNo || '')).trim();
   let selectedMember = members.find((m) => m.id === 'walkin') || members[0] || { id: 'walkin', name: 'Walk-in', contactNo: '' };
   let filteredMembers = [];
   let activeIndex = -1;
 
   const paintMemberRows = () => {
     if (!memberList) return;
-    memberList.innerHTML = filteredMembers.map((m, i) => `<button type="button" class="list-group-item list-group-item-action${i === activeIndex ? ' active' : ''}" role="option" aria-selected="${i === activeIndex}" data-id="${escapeAttr(m.id)}">${escapeHtml(m.name)}${m.contactNo ? `<span class="small text-muted ms-2">${escapeHtml(m.contactNo)}</span>` : ''}</button>`).join('') || '<div class="list-group-item small text-muted">No members match.</div>';
+    memberList.innerHTML = filteredMembers.map((m, i) => `<button type="button" class="list-group-item list-group-item-action${i === activeIndex ? ' active' : ''}" role="option" aria-selected="${i === activeIndex}" data-id="${escapeAttr(m.id)}">${escapeHtml(m.name)}${m.contactNo ? `<span class="small text-muted ms-2">${escapeHtml(m.contactNo)}</span>` : ''}${m.idCardNo ? `<span class="small text-muted ms-2">ID: ${escapeHtml(m.idCardNo)}</span>` : ''}</button>`).join('') || '<div class="list-group-item small text-muted">No members match.</div>';
     memberList.querySelectorAll('button[data-id]').forEach((b) => {
       b.addEventListener('mousedown', (e) => { e.preventDefault(); chooseMember(b.dataset.id); });
     });
@@ -185,7 +186,7 @@ export async function render(container) {
 
   const openMemberList = (showAll) => {
     const q = (memberInput.value || '').trim().toLowerCase();
-    filteredMembers = (!q || showAll) ? members.slice() : members.filter((m) => memberLabel(m).toLowerCase().includes(q));
+    filteredMembers = (!q || showAll) ? members.slice() : members.filter((m) => memberSearchText(m).toLowerCase().includes(q));
     activeIndex = filteredMembers.length ? 0 : -1;
     paintMemberRows();
     memberList.classList.remove('d-none');
