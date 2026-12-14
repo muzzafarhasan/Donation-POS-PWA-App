@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.netlify.donation_pos_pwa_app.twa",
+      "sha256_cert_fingerprints": [
+        "64:C3:16:AF:54:79:CD:1E:83:3B:BE:F3:66:C9:14:01:C7:2D:77:4F:2E:49:B4:39:10:2B:FC:36:F9:8C:4F:C6"
+      ]
+    }
+  }
+]
