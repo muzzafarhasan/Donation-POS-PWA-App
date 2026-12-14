@@ -82,8 +82,12 @@ export async function render(container) {
           </div>
         </div>
         <div class="mb-3">
-                     <label for="photo" class="form-label">Photo of receipt/slip (optional)</label>
+          <label for="photo" class="form-label">Reference image (bank check, pay order, or slip) (optional)</label>
           <input type="file" accept="image/*" capture="environment" class="form-control" id="photo">
+          <div class="small text-muted mt-1">Upload a clear photo of a bank check, pay order, deposit slip, or other donation reference.</div>
+          <div id="photo-preview" class="mt-2" style="display:none;">
+            <img id="photo-preview-img" alt="Reference image preview" class="img-fluid rounded" style="max-height:220px;">
+          </div>
         </div>
         <div class="mb-3">
           <label class="form-label">Payment mode</label>
@@ -242,6 +246,35 @@ export async function render(container) {
     buffer = amountInput.value;
     updateAllocSum();
   });
+  const photoInput = container.querySelector('#photo');
+  const photoPreview = container.querySelector('#photo-preview');
+  const photoPreviewImg = container.querySelector('#photo-preview-img');
+  if (photoInput && photoPreview && photoPreviewImg) {
+    photoInput.addEventListener('change', async () => {
+      const f = photoInput.files && photoInput.files[0];
+      if (!f) {
+        photoPreview.style.display = 'none';
+        photoPreviewImg.removeAttribute('src');
+        return;
+      }
+      if (!/^image\//.test(f.type)) {
+        alert(i18n.tr('Choose an image file.'));
+        photoInput.value = '';
+        photoPreview.style.display = 'none';
+        photoPreviewImg.removeAttribute('src');
+        return;
+      }
+      try {
+        photoPreviewImg.src = await fileToDataUrl(f);
+        photoPreview.style.display = '';
+      } catch (e) {
+        alert(i18n.tr('Could not read that image.'));
+        photoInput.value = '';
+        photoPreview.style.display = 'none';
+        photoPreviewImg.removeAttribute('src');
+      }
+    });
+  }
   const dtypeSel = container.querySelector('#dtype');
   const inkindFields = container.querySelector('#inkind-fields');
   if (dtypeSel) dtypeSel.addEventListener('change', () => {
