@@ -185,6 +185,9 @@ export async function saveDonation(donation, opts = {}) {
     seq += 1;
     next.receiptNo = seq;
     await setReceiptSeq(seq);
+  } else if (!isNew && existing && existing.receiptNo && (!Number.isInteger(next.receiptNo) || next.receiptNo <= 0)) {
+    // An edit must keep the number that was printed on the receipt.
+    next.receiptNo = existing.receiptNo;
   }
   if (!opts.remote) {
     next.updatedAt = new Date().toISOString();
@@ -540,6 +543,35 @@ async function setReceiptSeq(seq) {
 export function formatReceiptNo(n) {
   if (!Number.isInteger(n) || n <= 0) return '';
   return 'R-' + String(n).padStart(6, '0');
+}
+
+// Checks the receipt numbers for a duplicate, a gap, or a missing number. A
+// receipt book must have one number per donation and no repeat.
+export function checkReceiptNumbers(donations) {
+  const list = Array.isArray(donations) ? donations : [];
+  const seen = new Set();
+  const duplicates = [];
+  let numbered = 0;
+  for (const d of list) {
+    const n = d && d.receiptNo;
+    if (!Number.isInteger(n) || n <= 0) continue;
+    numbered += 1;
+    if (seen.has(n)) { if (!duplicates.includes(n)) duplicates.push(n); }
+    else seen.add(n);
+  }
+  const max = seen.size ? Math.max(...seen) : 0;
+  const gaps = [];
+  for (let n = 1; n <= max; n++) if (!seen.has(n)) gaps.push(n);
+  const missing = list.length - numbered;
+  duplicates.sort((a, b) => a - b);
+  return {
+    ok: duplicates.length === 0 && gaps.length === 0 && missing === 0,
+    count: numbered,
+    max,
+    duplicates,
+    gaps,
+    missing,
+  };
 }
 
 // ---------- Roles ----------
@@ -941,6 +973,50 @@ export function donorSimilarity(a, b) {
   for (const t of ta) if (tb.has(t)) inter++;
   return inter / Math.max(ta.size, tb.size);
 }
+// Phone numbers are compared by their digits, so `0300-1111111` and
+// `03001111111` count as the same number. A leading 92 is read as a leading 0.
+function normalizePhone(v) {
+  const digits = String(v || '').replace(/\D/g, '');
+  return digits.replace(/^92(?=\d{10}$)/, '0');
+}
+
+// Possible duplicate members: the same phone number, the same ID card number,
+// or a very similar name. Exact duplicates of a phone or ID number cannot be
+// saved, so these come from older data or from a typed format difference.
+// The record with more donations is kept.
+export function findDuplicateMembers(members, donations = []) {
+  const list = (Array.isArray(members) ? members : []).filter((m) => m && m.id && m.id !== WALKIN_MEMBER_ID);
+  const counts = new Map();
+  for (const d of (Array.isArray(donations) ? donations : [])) {
+    if (d && d.memberId) counts.set(d.memberId, (counts.get(d.memberId) || 0) + 1);
+  }
+  const pairs = [];
+  for (let i = 0; i < list.length; i++) {
+    for (let j = i + 1; j < list.length; j++) {
+      const a = list[i];
+      const b = list[j];
+      let score = 0;
+      let reason = '';
+      const pa = normalizePhone(a.contactNo);
+      const pb = normalizePhone(b.contactNo);
+      const ia = String(a.idCardNo || '').trim().toLowerCase();
+      const ib = String(b.idCardNo || '').trim().toLowerCase();
+      if (pa && pa === pb) { score = 1; reason = 'Same phone number'; }
+      else if (ia && ia === ib) { score = 1; reason = 'Same ID card number'; }
+      else {
+        const s = donorSimilarity(a.name, b.name);
+        if (s >= 0.6) { score = s; reason = 'Similar name'; }
+      }
+      if (!score) continue;
+      let keep = a;
+      let drop = b;
+      if ((counts.get(b.id) || 0) > (counts.get(a.id) || 0)) { keep = b; drop = a; }
+      pairs.push({ keep, drop, score, reason });
+    }
+  }
+  return pairs.sort((x, y) => y.score - x.score);
+}
+
 export async function mergeDonors(keepName, mergeName) {
   const donations = await getDonations();
   let changed = 0;

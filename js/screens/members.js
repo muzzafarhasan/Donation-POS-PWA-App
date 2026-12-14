@@ -1,4 +1,4 @@
-import { getMembers, saveMember, deleteMember, getDonations, aggregateDonors, formatReceiptNo, can, getBranches, getSettings } from '../data.js';
+import { getMembers, saveMember, deleteMember, getDonations, aggregateDonors, formatReceiptNo, can, getBranches, getSettings, findDuplicateMembers, mergeMembers } from '../data.js';
 import * as sync from '../sync.js';
 import { formatMoney } from '../format.js';
 import * as i18n from '../i18n.js';
@@ -10,6 +10,9 @@ export async function render(container) {
   const members = await getMembers();
   const donations = await getDonations();
   const donors = aggregateDonors(donations, '');
+  // Pairs that look like one person. Merging keeps the record with more
+  // donations, moves the donations over, and deletes the other record.
+  const dupPairs = findDuplicateMembers(members, donations);
   container.innerHTML = `
     <div class="container py-3">
       <h2 class="h5 mb-3">Members</h2>
@@ -32,6 +35,23 @@ export async function render(container) {
           <div class="small text-danger mt-2" id="m-err"></div>
         </div>
       </div>
+      ${dupPairs.length ? `
+      <div class="card mb-3 border-warning" id="dup-card">
+        <div class="card-body">
+          <h3 class="h6">Possible duplicate members (${dupPairs.length})</h3>
+          <div class="small text-muted mb-2">Merging moves the donations to the kept member and deletes the other record.</div>
+          <ul class="list-group list-group-flush">
+            ${dupPairs.slice(0, 20).map((p) => `
+              <li class="list-group-item d-flex justify-content-between align-items-center gap-2 px-0">
+                <div>
+                  <div class="fw-semibold">${escapeHtml(p.keep.name)} + ${escapeHtml(p.drop.name)}</div>
+                  <div class="small text-muted">${escapeHtml(p.reason)} · keep ${escapeHtml(p.keep.name)}${p.keep.contactNo ? ' · ' + escapeHtml(p.keep.contactNo) : ''}</div>
+                </div>
+                <button class="btn btn-sm btn-outline-warning m-merge" data-keep="${escapeAttr(p.keep.id)}" data-drop="${escapeAttr(p.drop.id)}" data-label="${escapeAttr(p.drop.name)}">Merge</button>
+              </li>`).join('')}
+          </ul>
+        </div>
+      </div>` : ''}
       <div class="mb-3">
         <ul class="nav nav-tabs" id="m-tabs">
           <li class="nav-item"><button class="nav-link active" data-tab="members">Members</button></li>
@@ -85,6 +105,20 @@ export async function render(container) {
     } catch (e) {
       errEl.textContent = e && e.message ? e.message : 'Could not register member.';
     }
+  });
+  container.querySelectorAll('.m-merge').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('Merge "' + btn.dataset.label + '" into the kept member? Donations move to the kept member and the other record is deleted.')) return;
+      btn.disabled = true;
+      try {
+        const moved = await mergeMembers(btn.dataset.keep, btn.dataset.drop);
+        alert(moved + ' donation(s) moved.');
+        render(container);
+      } catch (e) {
+        btn.disabled = false;
+        alert(e && e.message ? e.message : 'Could not merge the members.');
+      }
+    });
   });
   container.querySelectorAll('.m-del').forEach((btn) => {
     btn.addEventListener('click', async () => {

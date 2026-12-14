@@ -21,6 +21,10 @@ const exact = {
   'A new version is ready.': 'نیا ورژن تیار ہے۔',
   'Reload': 'دوبارہ لوڈ کریں',
   'Reloading…': 'دوبارہ لوڈ ہو رہا ہے…',
+  'Backed up.': 'بیک اپ ہو گیا۔',
+  'donation(s) sent to the cloud.': 'عطیات کلاؤڈ پر بھیج دیے گئے۔',
+  'You are offline.': 'آپ آف لائن ہیں۔',
+  'Connect to Google Drive in Settings first.': 'پہلے ترتیبات میں گوگل ڈرائیو سے جڑیں۔',
   'Collect': 'وصول کریں',
   // Donate
   'New donation': 'نیا عطیہ',

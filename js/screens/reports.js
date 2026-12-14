@@ -1,4 +1,4 @@
-import { getDonations, getCampaigns, getSettings, getMembers, getMembersMap, resolveDonationMember, can, getExpenses } from '../data.js';
+import { getDonations, getCampaigns, getSettings, getMembers, getMembersMap, resolveDonationMember, can, getExpenses, checkReceiptNumbers } from '../data.js';
 import { formatMoney } from '../format.js';
 
 export const title = 'Reports';
@@ -65,6 +65,36 @@ export async function render(container) {
     const pct = c.target ? Math.round(raised / c.target * 100) : 0;
     return `<tr><td>${escapeHtml(c.name)}</td><td class="text-end">${formatMoney(raised)}</td><td class="text-end">${c.target ? formatMoney(c.target) : '—'}</td><td class="text-end">${c.target ? pct + '%' : '—'}</td></tr>`;
   }).join('');
+
+  // Cash in hand by day: cash donations in, expenses out, and the net.
+  const cashByDay = {};
+  const cashRow = (k) => {
+    if (!cashByDay[k]) cashByDay[k] = { in: 0, out: 0 };
+    return cashByDay[k];
+  };
+  for (const d of filtered) {
+    const k = (d.createdAt || '').slice(0, 10);
+    if (!k) continue;
+    if (d.mode === 'cash' && d.amount > 0) cashRow(k).in += d.amount;
+  }
+  for (const e of expenses) {
+    const k = (e.createdAt || '').slice(0, 10);
+    if (!k) continue;
+    if (from && k < from) continue;
+    if (to && k > to) continue;
+    cashRow(k).out += Number.isInteger(e.amount) ? e.amount : 0;
+  }
+  const cashDays = Object.keys(cashByDay).sort().reverse();
+  const cashTotals = cashDays.reduce((t, k) => ({ in: t.in + cashByDay[k].in, out: t.out + cashByDay[k].out }), { in: 0, out: 0 });
+  const receiptCheck = checkReceiptNumbers(filtered);
+  const numList = (arr) => arr.slice(0, 10).map((n) => 'R-' + String(n).padStart(6, '0')).join(', ') + (arr.length > 10 ? ' …' : '');
+  const receiptNote = receiptCheck.ok
+    ? `<div class="small text-success">Receipt numbers 1 to ${receiptCheck.max}, with no gap and no repeat (${receiptCheck.count} receipts).</div>`
+    : `<div class="alert alert-warning py-2 small mb-0">
+        ${receiptCheck.duplicates.length ? `<div><strong>Repeat numbers:</strong> ${escapeHtml(numList(receiptCheck.duplicates))}</div>` : ''}
+        ${receiptCheck.gaps.length ? `<div><strong>Missing numbers:</strong> ${escapeHtml(numList(receiptCheck.gaps))}</div>` : ''}
+        ${receiptCheck.missing ? `<div><strong>${receiptCheck.missing} receipt(s) have no number.</strong></div>` : ''}
+      </div>`;
 
   // by day
   const byDay = {};
@@ -150,7 +180,12 @@ export async function render(container) {
           </select>
         </div>
       </div>
-      <div class="alert alert-secondary py-2 d-flex justify-content-between align-items-center">Total in range: <strong>${formatMoney(grand)}</strong> (${filtered.length}) <button class="btn btn-sm btn-outline-secondary" id="print-report">Print</button></div>
+      <div class="alert alert-secondary py-2 d-flex justify-content-between align-items-center gap-2">Total in range: <strong>${formatMoney(grand)}</strong> (${filtered.length})
+        <span class="d-flex gap-2">
+          <button class="btn btn-sm btn-outline-secondary" id="export-csv" type="button">Export CSV</button>
+          <button class="btn btn-sm btn-outline-secondary" id="print-report" type="button">Print</button>
+        </span>
+      </div>
       <div class="row g-2 mb-3">
         <div class="col-6 col-md-3"><div class="card"><div class="card-body py-2"><div class="small text-muted">Total</div><div class="fw-bold">${formatMoney(grand)}</div></div></div></div>
         <div class="col-6 col-md-3"><div class="card"><div class="card-body py-2"><div class="small text-muted">Average gift</div><div class="fw-bold">${formatMoney(avg)}</div></div></div></div>
@@ -170,6 +205,22 @@ export async function render(container) {
         <h2 class="h6">Campaign performance / ROI</h2>
         <table class="table table-sm mb-0"><thead><tr><th>Campaign</th><th class="text-end">Raised</th><th class="text-end">Target</th><th class="text-end">%</th></tr></thead><tbody>${campaignRows || '<tr><td class="text-muted" colspan="4">No campaigns</td></tr>'}</tbody></table>
       </div></div>
+      <div class="card mb-3"><div class="card-body">
+        <h2 class="h6">Cash in hand by day</h2>
+        <div class="small text-muted mb-2">Cash donations in, expenses out. Other payment modes are not counted.</div>
+        <table class="table table-sm mb-0">
+          <thead><tr><th>Day</th><th class="text-end">Cash in</th><th class="text-end">Cash out</th><th class="text-end">Net</th></tr></thead>
+          <tbody>
+            ${cashDays.length ? cashDays.map((k) => `<tr><td>${escapeHtml(k)}</td><td class="text-end">${formatMoney(cashByDay[k].in)}</td><td class="text-end">${formatMoney(cashByDay[k].out)}</td><td class="text-end fw-bold">${formatMoney(cashByDay[k].in - cashByDay[k].out)}</td></tr>`).join('')
+              : '<tr><td class="text-muted" colspan="4">No data</td></tr>'}
+          </tbody>
+          ${cashDays.length ? `<tfoot><tr><th>Total</th><th class="text-end">${formatMoney(cashTotals.in)}</th><th class="text-end">${formatMoney(cashTotals.out)}</th><th class="text-end">${formatMoney(cashTotals.in - cashTotals.out)}</th></tr></tfoot>` : ''}
+        </table>
+      </div></div>
+      <div class="card mb-3"><div class="card-body">
+        <h2 class="h6">Receipt numbers</h2>
+        ${receiptNote}
+      </div></div>
       ${renderTable('By day', byDay)}
       ${renderTable('By month', byMonth)}
       ${renderTable('By purpose', byPurpose)}
@@ -182,6 +233,55 @@ export async function render(container) {
   const cf = container.querySelector('#camp-filter');
   if (cf) cf.addEventListener('change', (e) => { campFilter = e.target.value; rerender(container); });
   container.querySelector('#print-report').addEventListener('click', () => window.print());
+  const csvBtn = container.querySelector('#export-csv');
+  if (csvBtn) csvBtn.addEventListener('click', () => exportCsv(filtered, campaigns, settings));
+}
+
+function csvCell(v) {
+  const s = v == null ? '' : String(v);
+  return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+// Downloads the rows on the screen as a CSV file. Amounts are in rupees, as
+// most bookkeeping software expects.
+function exportCsv(donations, campaigns, settings) {
+  const campName = (id) => {
+    const c = campaigns.find((x) => x.id === id);
+    return c ? c.name : id || '';
+  };
+  const head = ['Receipt No', 'Date', 'Donor', 'Member ID', 'Amount (Rs)', 'Mode', 'Purpose', 'Campaign', 'Branch', 'Note'];
+  const lines = [head.map(csvCell).join(',')];
+  const rows = donations.slice().sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+  for (const d of rows) {
+    const allocs = (Array.isArray(d.allocations) && d.allocations.length)
+      ? d.allocations
+      : (d.campaignId ? [{ campaignId: d.campaignId }] : []);
+    const camps = allocs.map((a) => campName(a.campaignId)).filter(Boolean).join(' + ');
+    lines.push([
+      d.receiptNo ? 'R-' + String(d.receiptNo).padStart(6, '0') : d.id,
+      (d.createdAt || '').slice(0, 10),
+      d.donorName || '',
+      d.memberId || '',
+      ((Number.isInteger(d.amount) ? d.amount : 0) / 100).toFixed(2),
+      d.mode || '',
+      d.purpose || '',
+      camps,
+      d.branch || '',
+      d.note || '',
+    ].map(csvCell).join(','));
+  }
+  const org = (settings && settings.orgName) || 'donation-pos';
+  const day = new Date().toISOString().slice(0, 10);
+  const name = (String(org).replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '') || 'donation-pos') + '-donations-' + day + '.csv';
+  const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
 function rerender(container) { render(container); }

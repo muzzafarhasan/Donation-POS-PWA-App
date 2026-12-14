@@ -392,14 +392,17 @@ function showSyncPrompt(count) {
   }
   const b = document.createElement('div');
   b.id = 'sync-prompt';
-  b.className = 'position-fixed top-0 start-50 translate-middle-x mt-2 p-2';
+  b.className = 'position-fixed start-0 end-0 p-2';
   b.style.zIndex = '1085';
+  // Sit below the sticky header, so the app title stays readable.
+  const header = document.querySelector('.app-header');
+  b.style.top = ((header && header.offsetHeight) || 0) + 'px';
   b.innerHTML = `<div class="alert alert-info shadow-sm py-2 px-3 mb-0">
     <div class="small" data-sync-count>${count} donation${count === 1 ? '' : 's'} saved offline.</div>
-    <div class="d-flex gap-2 mt-2">
-      <button class="btn btn-sm btn-primary" id="sync-backup" type="button">${i18n.tr('Back up now')}</button>
-      ${can('backup.manage') ? `<button class="btn btn-sm btn-outline-primary" id="sync-merge" type="button">${i18n.tr('Merge')}</button>` : ''}
-      <button class="btn btn-sm btn-outline-secondary" id="sync-later" type="button">${i18n.tr('Later')}</button>
+    <div class="d-flex flex-wrap gap-2 mt-2">
+      <button class="btn btn-sm btn-primary text-nowrap" id="sync-backup" type="button">${i18n.tr('Back up now')}</button>
+      ${can('backup.manage') ? `<button class="btn btn-sm btn-outline-primary text-nowrap" id="sync-merge" type="button">${i18n.tr('Merge')}</button>` : ''}
+      <button class="btn btn-sm btn-outline-secondary text-nowrap" id="sync-later" type="button">${i18n.tr('Later')}</button>
     </div>
   </div>`;
   document.body.appendChild(b);
