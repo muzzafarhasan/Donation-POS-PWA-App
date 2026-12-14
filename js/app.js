@@ -367,6 +367,7 @@ async function applyUpdateAndReload() {
 // Pending-sync prompt. On reconnect we ask the user to back up or merge
 // instead of uploading a full backup automatically.
 let syncPromptEl = null;
+let syncPromptOffline = false;
 let syncStatusRefresh = () => {};
 
 function hideSyncPrompt() {
@@ -384,12 +385,17 @@ function syncReason(r) {
   return i18n.tr('Could not sync.');
 }
 
-function showSyncPrompt(count) {
-  if (syncPromptEl && syncPromptEl.parentNode) {
+function showSyncPrompt(count, offline) {
+  const isOffline = !!offline;
+  // The offline note changes the banner, so build it again when that state
+  // changes. Only the count is updated in place.
+  if (syncPromptEl && syncPromptEl.parentNode && isOffline === syncPromptOffline) {
     const t = syncPromptEl.querySelector('[data-sync-count]');
     if (t) t.textContent = count + ' donation' + (count === 1 ? '' : 's') + ' saved offline.';
     return;
   }
+  hideSyncPrompt();
+  syncPromptOffline = isOffline;
   const b = document.createElement('div');
   b.id = 'sync-prompt';
   b.className = 'position-fixed start-0 end-0 p-2';
@@ -397,11 +403,13 @@ function showSyncPrompt(count) {
   // Sit below the sticky header, so the app title stays readable.
   const header = document.querySelector('.app-header');
   b.style.top = ((header && header.offsetHeight) || 0) + 'px';
+  const off = isOffline ? ' disabled' : '';
   b.innerHTML = `<div class="alert alert-info shadow-sm py-2 px-3 mb-0">
     <div class="small" data-sync-count>${count} donation${count === 1 ? '' : 's'} saved offline.</div>
+    ${isOffline ? `<div class="small text-muted" data-sync-offline>${i18n.tr('A backup needs a connection.')}</div>` : ''}
     <div class="d-flex flex-wrap gap-2 mt-2">
-      <button class="btn btn-sm btn-primary text-nowrap" id="sync-backup" type="button">${i18n.tr('Back up now')}</button>
-      ${can('backup.manage') ? `<button class="btn btn-sm btn-outline-primary text-nowrap" id="sync-merge" type="button">${i18n.tr('Merge')}</button>` : ''}
+      <button class="btn btn-sm btn-primary text-nowrap" id="sync-backup" type="button"${off}>${i18n.tr('Back up now')}</button>
+      ${can('backup.manage') ? `<button class="btn btn-sm btn-outline-primary text-nowrap" id="sync-merge" type="button"${off}>${i18n.tr('Merge')}</button>` : ''}
       <button class="btn btn-sm btn-outline-secondary text-nowrap" id="sync-later" type="button">${i18n.tr('Later')}</button>
     </div>
   </div>`;
@@ -537,8 +545,8 @@ window.addEventListener('DOMContentLoaded', async () => {
   const updateSyncStatus = () => {
     if (!syncEl) return;
     const n = sync.pendingCount();
-    if (!sync.isOnline()) { syncEl.textContent = 'Offline' + (n ? ' (' + n + ' pending)' : ''); syncEl.className = 'small text-warning ms-2'; hideSyncPrompt(); }
-    else if (n) { syncEl.textContent = n + ' pending sync'; syncEl.className = 'small text-info ms-2'; showSyncPrompt(n); }
+    if (!sync.isOnline()) { syncEl.textContent = 'Offline' + (n ? ' (' + n + ' pending)' : ''); syncEl.className = 'small text-warning ms-2'; if (n) showSyncPrompt(n, true); else hideSyncPrompt(); }
+    else if (n) { syncEl.textContent = n + ' pending sync'; syncEl.className = 'small text-info ms-2'; showSyncPrompt(n, false); }
     else { syncEl.textContent = ''; syncEl.className = 'small text-muted ms-2'; hideSyncPrompt(); }
   };
   syncStatusRefresh = updateSyncStatus;
@@ -547,7 +555,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   if (syncEl) syncEl.style.cursor = 'pointer';
   if (syncEl) syncEl.addEventListener('click', () => {
     const n = sync.pendingCount();
-    if (sync.isOnline() && n) showSyncPrompt(n);
+    if (n) showSyncPrompt(n, !sync.isOnline());
     else sync.flush().then(updateSyncStatus).catch(() => {});
   });
   updateSyncStatus();

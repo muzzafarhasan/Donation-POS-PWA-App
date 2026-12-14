@@ -23,6 +23,7 @@ const exact = {
   'Reloading…': 'دوبارہ لوڈ ہو رہا ہے…',
   'Backed up.': 'بیک اپ ہو گیا۔',
   'donation(s) sent to the cloud.': 'عطیات کلاؤڈ پر بھیج دیے گئے۔',
+  'A backup needs a connection.': 'بیک اپ کے لیے انٹرنیٹ کنکشن ضروری ہے۔',
   'You are offline.': 'آپ آف لائن ہیں۔',
   'Connect to Google Drive in Settings first.': 'پہلے ترتیبات میں گوگل ڈرائیو سے جڑیں۔',
   'Collect': 'وصول کریں',
