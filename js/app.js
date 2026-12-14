@@ -5,7 +5,7 @@ import * as sync from './sync.js';
 import * as lockRecovery from './lockRecovery.js';
 import * as format from './format.js';
 
-export const VERSION = '1.1.14';
+export const VERSION = '1.1.15';
 
 const routes = new Map();
 let currentCleanup = null;
@@ -330,20 +330,44 @@ function showPinLock() {
   });
 }
 
+let swRegistration = null;
+let updateReloading = false;
+
 function showUpdateBanner() {
   if (document.getElementById('update-banner')) return;
   const b = document.createElement('div');
   b.id = 'update-banner';
   b.className = 'position-fixed top-0 start-50 translate-middle-x mt-2 p-2';
   b.style.zIndex = '1090';
-  b.innerHTML = '<div class="alert alert-info shadow-sm py-2 px-3 mb-0">Update available. <button class="btn btn-sm btn-primary ms-2" id="reload-app">Reload</button></div>';
+  b.innerHTML = `<div class="alert alert-info shadow-sm py-2 px-3 mb-0">${i18n.tr('A new version is ready.')}\n    <button class="btn btn-sm btn-primary ms-2" id="reload-app" type="button">${i18n.tr('Reload')}</button></div>`;
   document.body.appendChild(b);
-  document.getElementById('reload-app').addEventListener('click', () => location.reload());
+  b.querySelector('#reload-app').addEventListener('click', () => applyUpdateAndReload());
+}
+
+// Ask the waiting worker to take over, then reload once. If no worker is
+// waiting, reload directly.
+async function applyUpdateAndReload() {
+  if (updateReloading) return;
+  updateReloading = true;
+  const btn = document.getElementById('reload-app');
+  if (btn) { btn.disabled = true; btn.textContent = i18n.tr('Reloading…'); }
+  try {
+    const waiting = swRegistration && swRegistration.waiting;
+    if (waiting) {
+      waiting.postMessage({ type: 'SKIP_WAITING' });
+      // The worker change reloads the page. Keep a fallback timer, in case
+      // the browser does not send the change event.
+      setTimeout(() => location.reload(), 1500);
+      return;
+    }
+  } catch (e) { console.error(e); }
+  location.reload();
 }
 
 // Pending-sync prompt. On reconnect we ask the user to back up or merge
 // instead of uploading a full backup automatically.
 let syncPromptEl = null;
+let syncPromptOffline = false;
 let syncStatusRefresh = () => {};
 
 function hideSyncPrompt() {
@@ -361,22 +385,32 @@ function syncReason(r) {
   return i18n.tr('Could not sync.');
 }
 
-function showSyncPrompt(count) {
-  if (syncPromptEl && syncPromptEl.parentNode) {
+function showSyncPrompt(count, offline) {
+  const isOffline = !!offline;
+  // The offline note changes the banner, so build it again when that state
+  // changes. Only the count is updated in place.
+  if (syncPromptEl && syncPromptEl.parentNode && isOffline === syncPromptOffline) {
     const t = syncPromptEl.querySelector('[data-sync-count]');
     if (t) t.textContent = count + ' donation' + (count === 1 ? '' : 's') + ' saved offline.';
     return;
   }
+  hideSyncPrompt();
+  syncPromptOffline = isOffline;
   const b = document.createElement('div');
   b.id = 'sync-prompt';
-  b.className = 'position-fixed top-0 start-50 translate-middle-x mt-2 p-2';
+  b.className = 'position-fixed start-0 end-0 p-2';
   b.style.zIndex = '1085';
+  // Sit below the sticky header, so the app title stays readable.
+  const header = document.querySelector('.app-header');
+  b.style.top = ((header && header.offsetHeight) || 0) + 'px';
+  const off = isOffline ? ' disabled' : '';
   b.innerHTML = `<div class="alert alert-info shadow-sm py-2 px-3 mb-0">
     <div class="small" data-sync-count>${count} donation${count === 1 ? '' : 's'} saved offline.</div>
-    <div class="d-flex gap-2 mt-2">
-      <button class="btn btn-sm btn-primary" id="sync-backup" type="button">${i18n.tr('Back up now')}</button>
-      ${can('backup.manage') ? `<button class="btn btn-sm btn-outline-primary" id="sync-merge" type="button">${i18n.tr('Merge')}</button>` : ''}
-      <button class="btn btn-sm btn-outline-secondary" id="sync-later" type="button">${i18n.tr('Later')}</button>
+    ${isOffline ? `<div class="small text-muted" data-sync-offline>${i18n.tr('A backup needs a connection.')}</div>` : ''}
+    <div class="d-flex flex-wrap gap-2 mt-2">
+      <button class="btn btn-sm btn-primary text-nowrap" id="sync-backup" type="button"${off}>${i18n.tr('Back up now')}</button>
+      ${can('backup.manage') ? `<button class="btn btn-sm btn-outline-primary text-nowrap" id="sync-merge" type="button"${off}>${i18n.tr('Merge')}</button>` : ''}
+      <button class="btn btn-sm btn-outline-secondary text-nowrap" id="sync-later" type="button">${i18n.tr('Later')}</button>
     </div>
   </div>`;
   document.body.appendChild(b);
@@ -511,8 +545,8 @@ window.addEventListener('DOMContentLoaded', async () => {
   const updateSyncStatus = () => {
     if (!syncEl) return;
     const n = sync.pendingCount();
-    if (!sync.isOnline()) { syncEl.textContent = 'Offline' + (n ? ' (' + n + ' pending)' : ''); syncEl.className = 'small text-warning ms-2'; hideSyncPrompt(); }
-    else if (n) { syncEl.textContent = n + ' pending sync'; syncEl.className = 'small text-info ms-2'; showSyncPrompt(n); }
+    if (!sync.isOnline()) { syncEl.textContent = 'Offline' + (n ? ' (' + n + ' pending)' : ''); syncEl.className = 'small text-warning ms-2'; if (n) showSyncPrompt(n, true); else hideSyncPrompt(); }
+    else if (n) { syncEl.textContent = n + ' pending sync'; syncEl.className = 'small text-info ms-2'; showSyncPrompt(n, false); }
     else { syncEl.textContent = ''; syncEl.className = 'small text-muted ms-2'; hideSyncPrompt(); }
   };
   syncStatusRefresh = updateSyncStatus;
@@ -521,22 +555,44 @@ window.addEventListener('DOMContentLoaded', async () => {
   if (syncEl) syncEl.style.cursor = 'pointer';
   if (syncEl) syncEl.addEventListener('click', () => {
     const n = sync.pendingCount();
-    if (sync.isOnline() && n) showSyncPrompt(n);
+    if (n) showSyncPrompt(n, !sync.isOnline());
     else sync.flush().then(updateSyncStatus).catch(() => {});
   });
   updateSyncStatus();
   // register service worker
   if ('serviceWorker' in navigator) {
     try {
+      const hadController = !!navigator.serviceWorker.controller;
       const reg = await navigator.serviceWorker.register('./sw.js');
+      swRegistration = reg;
+      const markUpdateReady = () => {
+        if (navigator.serviceWorker.controller) showUpdateBanner();
+      };
+      // An update may already be waiting when the page loads.
+      if (reg.waiting) markUpdateReady();
       reg.addEventListener('updatefound', () => {
         const nw = reg.installing;
         if (!nw) return;
         nw.addEventListener('statechange', () => {
-          if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-            showUpdateBanner();
-          }
+          if (nw.state === 'installed') markUpdateReady();
         });
+      });
+      // A new worker took over: reload once, so the page uses the new files.
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        // The first install also fires this event. Reload only when a worker
+        // was already in control, or when the user asked for the reload.
+        if (!updateReloading && !hadController) return;
+        updateReloading = true;
+        location.reload();
+      });
+      // Look for a new version on load, when the app becomes visible, and
+      // once an hour. A terminal that is open all day gets the fix on the
+      // same day.
+      const checkForUpdate = () => { try { reg.update(); } catch (e) {} };
+      setTimeout(checkForUpdate, 5000);
+      setInterval(checkForUpdate, 60 * 60 * 1000);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') checkForUpdate();
       });
     } catch (e) { console.error(e); }
   }
