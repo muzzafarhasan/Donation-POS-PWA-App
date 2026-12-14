@@ -53,24 +53,23 @@ function b64urlEncode(s) {
   return btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-export async function printReceipt(d, settings) {
-  settings = settings || await getSettings();
+const PRINT_CSS = `
+  *{box-sizing:border-box;}
+  body{font-family:sans-serif;padding:20px;max-width:420px;margin:0 auto;}
+  table{border-collapse:collapse;width:100%;}
+  td,th{border:1px solid #ccc;padding:6px;text-align:left;}
+  h1{text-align:center;margin-bottom:4px;}
+  .logo{display:block;margin:0 auto 8px;max-width:160px;max-height:80px;object-fit:contain;}
+  .org{text-align:center;color:#555;font-size:12px;}
+  .receipt + .receipt{page-break-before:always;break-before:page;}
+  @media print { body{padding:0;} .receipt + .receipt{page-break-before:always;} }
+`;
+
+async function receiptBody(d, settings) {
   const code = (d.id || '').replace(/-/g, '').slice(0, 8).toUpperCase();
   const verifyUrl = verifyUrlFor(d, code);
   const qrUrl = await qrDataUrl(verifyUrl, 160);
-  const w = window.open('', '_blank');
-  if (!w) return;
-  w.document.write(`<!DOCTYPE html><html><head><title>Receipt</title>
-    <style>
-      body{font-family:sans-serif;padding:20px;max-width:420px;margin:0 auto;}
-      table{border-collapse:collapse;width:100%;}
-      td,th{border:1px solid #ccc;padding:6px;text-align:left;}
-      h1{text-align:center;margin-bottom:4px;}
-      .logo{display:block;margin:0 auto 8px;max-width:160px;max-height:80px;object-fit:contain;}
-      .org{text-align:center;color:#555;font-size:12px;}
-      @media print { body{padding:0;} }
-    </style>
-    </head><body>
+  return `
     ${settings.receiptLogo ? `<img class="logo" src="${escapeAttr(settings.receiptLogo)}" alt="">` : ''}
     <h1>${escapeHtml(settings.orgName || i18n.tr('Donation Receipt'))}</h1>
     ${settings.orgAddress ? `<div class="org">${escapeHtml(settings.orgAddress)}</div>` : ''}
@@ -85,8 +84,37 @@ export async function printReceipt(d, settings) {
       <tr><th>Verify code</th><td><code>${escapeHtml(code)}</code></td></tr>
     </table>
     ${qrUrl ? `<div class="text-center" style="margin-top:12px;"><img src="${qrUrl}" alt="QR" width="160" height="160"><div class="org" style="margin-top:4px;">Scan to verify receipt</div></div>` : ''}
-    <div class="org" style="margin-top:8px;">${escapeHtml(verifyUrl)}</div>
-    </body></html>`);
+    <div class="org" style="margin-top:8px;">${escapeHtml(verifyUrl)}</div>`;
+}
+
+// One receipt on one page.
+export async function printReceipt(d, settings) {
+  settings = settings || await getSettings();
+  // Open the window before waiting on the QR, so the browser sees it as part
+  // of the click and does not block it as a pop-up.
+  const w = window.open('', '_blank');
+  if (!w) { alert(i18n.tr('Allow pop-ups to print the receipt.')); return; }
+  const body = await receiptBody(d, settings);
+  w.document.write(`<!DOCTYPE html><html><head><title>Receipt</title><style>${PRINT_CSS}</style></head>
+    <body><div class="receipt">${body}</div></body></html>`);
+  w.document.close();
+  w.focus();
+  w.print();
+}
+
+// All receipts of one donor in one window, one page per receipt. Opening a
+// window per receipt gets the later windows blocked by the browser.
+export async function printReceipts(list, settings) {
+  list = list || [];
+  if (list.length === 0) return;
+  if (list.length === 1) return printReceipt(list[0], settings);
+  settings = settings || await getSettings();
+  const w = window.open('', '_blank');
+  if (!w) { alert(i18n.tr('Allow pop-ups to print the receipt.')); return; }
+  const parts = [];
+  for (const d of list) parts.push(`<div class="receipt">${await receiptBody(d, settings)}</div>`);
+  w.document.write(`<!DOCTYPE html><html><head><title>Receipts</title><style>${PRINT_CSS}</style></head>
+    <body>${parts.join('')}</body></html>`);
   w.document.close();
   w.focus();
   w.print();

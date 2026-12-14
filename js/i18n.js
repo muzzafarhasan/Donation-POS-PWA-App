@@ -125,6 +125,7 @@ const exact = {
   'Remove logo': 'لوگو ہٹائیں',
   'No logo': 'کوئی لوگو نہیں',
   'Used on receipts, thermal receipts, donor certificates/statements and reports. Images are scaled to 600px wide.': 'رسیدوں، تھرمل رسیدوں، عطیہ دہندگان کے سرٹیفکیٹ/اسٹیٹمنٹ اور رپورٹس پر استعمال ہوتا ہے۔ تصاویر 600px چوڑائی تک چھوٹی کی جاتی ہیں۔',
+  'Allow pop-ups to print the receipt.': 'رسید پرنٹ کرنے کے لیے پاپ اپ کی اجازت دیں۔',
   'Choose an image file.': 'تصویر کی فائل منتخب کریں۔',
   'Could not read that image.': 'وہ تصویر پڑھی نہیں جا سکی۔',
   'Logo saved.': 'لوگو محفوظ ہو گیا۔',

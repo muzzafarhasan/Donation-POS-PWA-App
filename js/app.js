@@ -54,11 +54,15 @@ async function renderCurrent() {
     if (inModal) active.blur();
   }
   document.querySelectorAll('.modal').forEach((m) => {
+    // dispose first, so Bootstrap resets the page scroll lock
+    try { const inst = bootstrap.Modal.getInstance(m); if (inst) inst.dispose(); } catch (e) {}
     try { m.setAttribute('inert', ''); } catch (e) {}
     m.remove();
   });
   document.querySelectorAll('.modal-backdrop').forEach((m) => m.remove());
   document.body.classList.remove('modal-open');
+  document.body.style.removeProperty('overflow');
+  document.body.style.removeProperty('padding-right');
   container.innerHTML = '';
   currentScreen = screen;
   const title = screen && screen.title ? screen.title : 'Donation POS';

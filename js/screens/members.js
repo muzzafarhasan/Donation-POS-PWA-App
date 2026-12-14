@@ -2,7 +2,7 @@ import { getMembers, saveMember, deleteMember, getDonations, aggregateDonors, fo
 import * as sync from '../sync.js';
 import { formatMoney } from '../format.js';
 import * as i18n from '../i18n.js';
-import { printReceipt } from '../receiptPrint.js';
+import { printReceipt, printReceipts } from '../receiptPrint.js';
 
 export const title = 'Members';
 
@@ -237,9 +237,7 @@ async function viewDonorDonations(donor, donations) {
     </div>`;
   showModal(html, () => {
     document.getElementById('print-all-donor').addEventListener('click', async () => {
-      for (const d of dList) {
-        await printReceipt(d, settings);
-      }
+      await printReceipts(dList, settings);
       refresh();
     });
     document.querySelectorAll('#donor-modal .print-d').forEach((btn) => {
@@ -292,7 +290,17 @@ function viewPhotoModal(photo, d, donations, settings, refreshFn) {
 function showModal(html, onShown) {
   const active = document.activeElement;
   if (active && active !== document.body && typeof active.blur === 'function' && active.closest && active.closest('.modal')) active.blur();
-  document.querySelectorAll('.modal').forEach((m) => { try { m.setAttribute('inert', ''); } catch (e) {} m.remove(); });
+  // Dispose old modals before removing them: a raw remove() leaves the page
+  // scroll-locked (body keeps modal-open and overflow hidden).
+  document.querySelectorAll('.modal').forEach((m) => {
+    try { const inst = bootstrap.Modal.getInstance(m); if (inst) inst.dispose(); } catch (e) {}
+    try { m.setAttribute('inert', ''); } catch (e) {}
+    m.remove();
+  });
+  document.querySelectorAll('.modal-backdrop').forEach((b) => b.remove());
+  document.body.classList.remove('modal-open');
+  document.body.style.removeProperty('overflow');
+  document.body.style.removeProperty('padding-right');
   const wrap = document.createElement('div');
   wrap.innerHTML = html;
   document.body.appendChild(wrap.firstElementChild);
