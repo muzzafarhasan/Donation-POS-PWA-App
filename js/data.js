@@ -22,6 +22,7 @@ function notify() { listeners.forEach((cb) => { try { cb(); } catch (e) { consol
 async function safeGet(store, key, fallback) {
   try {
     const v = await store.getItem(key);
+    store._lastError = '';
     return v == null ? fallback : v;
   } catch (e) {
     console.error('storage read failed', e);
@@ -36,6 +37,9 @@ export async function getAuditLog() {
   const list = await getAuditRaw();
   return Array.isArray(list) ? list : [];
 }
+
+// Last donations storage read error, if any. Cleared by a successful read.
+export function donationsStorageError() { return donationsStore._lastError || ''; }
 
 export async function lastStorageError() {
   const s = await getSettings();
