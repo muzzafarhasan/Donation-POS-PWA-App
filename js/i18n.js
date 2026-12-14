@@ -18,6 +18,9 @@ const exact = {
   'No donations yet.': 'ابھی تک کوئی عطیہ نہیں۔',
   'Backup is overdue.': 'بیک اپ زیادہ پرانا ہے۔',
   'Back up now': 'ابھی بیک اپ لیں',
+  'A new version is ready.': 'نیا ورژن تیار ہے۔',
+  'Reload': 'دوبارہ لوڈ کریں',
+  'Reloading…': 'دوبارہ لوڈ ہو رہا ہے…',
   'Collect': 'وصول کریں',
   // Donate
   'New donation': 'نیا عطیہ',

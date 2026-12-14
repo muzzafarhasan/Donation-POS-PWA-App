@@ -1,6 +1,7 @@
 import { getSettings, saveDonation, newId, getCampaigns, detectAnomalies, getDonations, getBranches, adjustInventory, normalizeAllocations, getMembers } from '../data.js';
 import * as sync from '../sync.js';
 import { formatMoney, paiseFromBuffer, paiseToBuffer, isValidAmount } from '../format.js';
+import { compressImageFile } from '../image.js';
 import * as i18n from '../i18n.js';
 
 export const title = 'New donation';
@@ -8,6 +9,7 @@ export const title = 'New donation';
 let buffer = '';
 let submitToken = '';
 let submitting = false;
+let photoData = '';
 
 export async function render(container) {
   submitToken = newId();
@@ -252,6 +254,7 @@ export async function render(container) {
   if (photoInput && photoPreview && photoPreviewImg) {
     photoInput.addEventListener('change', async () => {
       const f = photoInput.files && photoInput.files[0];
+      photoData = '';
       if (!f) {
         photoPreview.style.display = 'none';
         photoPreviewImg.removeAttribute('src');
@@ -265,7 +268,9 @@ export async function render(container) {
         return;
       }
       try {
-        photoPreviewImg.src = await fileToDataUrl(f);
+        // Shrink the photo here, so the preview shows what will be saved.
+        photoData = await compressImageFile(f);
+        photoPreviewImg.src = photoData;
         photoPreview.style.display = '';
       } catch (e) {
         alert(i18n.tr('Could not read that image.'));
@@ -352,7 +357,7 @@ export async function render(container) {
     let photo = '';
     const fileInput = container.querySelector('#photo');
     if (fileInput && fileInput.files && fileInput.files[0]) {
-      photo = await fileToDataUrl(fileInput.files[0]);
+      photo = photoData || await compressImageFile(fileInput.files[0]);
     }
     // duplicate detection
     const recent = (await (await import('../data.js')).getDonations()).filter((x) => x.amount === paise && (x.donorName||'').trim().toLowerCase() === donor.toLowerCase() && x.purpose === purpose);
@@ -406,6 +411,7 @@ export async function render(container) {
     submitting = false;
     submitToken = newId();
     buffer = '';
+    photoData = '';
     // confirmation
     window.App && window.App.navigate('#/');
     showToast(i18n.tr('Donation saved'));
@@ -428,12 +434,4 @@ function showToast(msg) {
 }
 
 function escapeHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
-function fileToDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(r.result);
-    r.onerror = reject;
-    r.readAsDataURL(file);
-  });
-}
 function escapeAttr(s) { return String(s).replace(/"/g,'&quot;'); }

@@ -1,5 +1,6 @@
 import { getDonations, getSettings, updateSettings, saveClose, getCloses, getRoles, verifyRolePin, roleHasPermission, DENOMS, denomTotal } from '../data.js';
 import { formatMoney, paiseFromBuffer, paiseToBuffer } from '../format.js';
+import { compressImageFile } from '../image.js';
 import * as i18n from '../i18n.js';
 
 export const title = 'Till';
@@ -119,9 +120,8 @@ export async function render(container) {
       let photo = '';
       const f = container.querySelector('#close-photo');
       if (f && f.files && f.files[0]) {
-        photo = await new Promise((res) => {
-          const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(f.files[0]);
-        });
+        // Shrink the photo before saving it.
+        try { photo = await compressImageFile(f.files[0]); } catch (e) { photo = ''; }
       }
       await saveClose({
         id: newId(),

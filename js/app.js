@@ -5,7 +5,7 @@ import * as sync from './sync.js';
 import * as lockRecovery from './lockRecovery.js';
 import * as format from './format.js';
 
-export const VERSION = '1.1.14';
+export const VERSION = '1.1.15';
 
 const routes = new Map();
 let currentCleanup = null;
@@ -330,15 +330,38 @@ function showPinLock() {
   });
 }
 
+let swRegistration = null;
+let updateReloading = false;
+
 function showUpdateBanner() {
   if (document.getElementById('update-banner')) return;
   const b = document.createElement('div');
   b.id = 'update-banner';
   b.className = 'position-fixed top-0 start-50 translate-middle-x mt-2 p-2';
   b.style.zIndex = '1090';
-  b.innerHTML = '<div class="alert alert-info shadow-sm py-2 px-3 mb-0">Update available. <button class="btn btn-sm btn-primary ms-2" id="reload-app">Reload</button></div>';
+  b.innerHTML = `<div class="alert alert-info shadow-sm py-2 px-3 mb-0">${i18n.tr('A new version is ready.')}\n    <button class="btn btn-sm btn-primary ms-2" id="reload-app" type="button">${i18n.tr('Reload')}</button></div>`;
   document.body.appendChild(b);
-  document.getElementById('reload-app').addEventListener('click', () => location.reload());
+  b.querySelector('#reload-app').addEventListener('click', () => applyUpdateAndReload());
+}
+
+// Ask the waiting worker to take over, then reload once. If no worker is
+// waiting, reload directly.
+async function applyUpdateAndReload() {
+  if (updateReloading) return;
+  updateReloading = true;
+  const btn = document.getElementById('reload-app');
+  if (btn) { btn.disabled = true; btn.textContent = i18n.tr('Reloading…'); }
+  try {
+    const waiting = swRegistration && swRegistration.waiting;
+    if (waiting) {
+      waiting.postMessage({ type: 'SKIP_WAITING' });
+      // The worker change reloads the page. Keep a fallback timer, in case
+      // the browser does not send the change event.
+      setTimeout(() => location.reload(), 1500);
+      return;
+    }
+  } catch (e) { console.error(e); }
+  location.reload();
 }
 
 // Pending-sync prompt. On reconnect we ask the user to back up or merge
@@ -528,15 +551,37 @@ window.addEventListener('DOMContentLoaded', async () => {
   // register service worker
   if ('serviceWorker' in navigator) {
     try {
+      const hadController = !!navigator.serviceWorker.controller;
       const reg = await navigator.serviceWorker.register('./sw.js');
+      swRegistration = reg;
+      const markUpdateReady = () => {
+        if (navigator.serviceWorker.controller) showUpdateBanner();
+      };
+      // An update may already be waiting when the page loads.
+      if (reg.waiting) markUpdateReady();
       reg.addEventListener('updatefound', () => {
         const nw = reg.installing;
         if (!nw) return;
         nw.addEventListener('statechange', () => {
-          if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-            showUpdateBanner();
-          }
+          if (nw.state === 'installed') markUpdateReady();
         });
+      });
+      // A new worker took over: reload once, so the page uses the new files.
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        // The first install also fires this event. Reload only when a worker
+        // was already in control, or when the user asked for the reload.
+        if (!updateReloading && !hadController) return;
+        updateReloading = true;
+        location.reload();
+      });
+      // Look for a new version on load, when the app becomes visible, and
+      // once an hour. A terminal that is open all day gets the fix on the
+      // same day.
+      const checkForUpdate = () => { try { reg.update(); } catch (e) {} };
+      setTimeout(checkForUpdate, 5000);
+      setInterval(checkForUpdate, 60 * 60 * 1000);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') checkForUpdate();
       });
     } catch (e) { console.error(e); }
   }

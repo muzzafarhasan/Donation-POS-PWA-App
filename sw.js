@@ -1,4 +1,4 @@
-const VERSION = '1.1.43';
+const VERSION = '1.1.45';
 const CACHE_NAME = 'donation-pos-' + VERSION;
 const SHELL_ASSETS = [
   './',
@@ -12,6 +12,7 @@ const SHELL_ASSETS = [
   './js/data.js',
   './js/format.js',
   './js/receiptPrint.js',
+  './js/image.js',
   './js/screens/home.js',
   './js/screens/donate.js',
   './js/screens/receipts.js',
@@ -45,7 +46,13 @@ self.addEventListener('install', (event) => {
       } catch (e) { /* ignore individual failures */ }
     }));
   })());
-  self.skipWaiting();
+  // Do not skip waiting here. A new worker waits until the page asks for it,
+  // so an open page is not served a mix of old and new files.
+});
+
+// The update banner in the app sends this message when the user taps Reload.
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
